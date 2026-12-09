@@ -31,6 +31,10 @@ class DocumentMetadata(BaseModel):
     bullet_count: int
     detected_language: Literal["en", "th", "mixed", "unknown"]
     fonts: list[str] = Field(default_factory=list)
+    # "text": native text layer only · "ocr": every page OCR'd · "mixed": some pages OCR'd
+    # "none": no readable text and OCR unavailable or found nothing
+    text_source: Literal["text", "ocr", "mixed", "none"] = "text"
+    ocr_page_count: int = 0
 
 
 class AtsLayoutCheck(BaseModel):
@@ -47,6 +51,7 @@ class AtsLayoutCheck(BaseModel):
     has_images: bool = False
     has_header_footer_contact: bool = False
     has_broken_encoding: bool = False
+    ocr_applied: bool = False
     issues: list[AtsIssue] = Field(default_factory=list)
 
 

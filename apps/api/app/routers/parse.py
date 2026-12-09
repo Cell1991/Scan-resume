@@ -1,4 +1,5 @@
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.schemas.scan import ParsedResume
 from app.services.file_validator import FileValidationError, validate_upload_bytes
@@ -18,4 +19,6 @@ async def parse_resume(file: UploadFile = File(...)) -> ParsedResume:
             detail={"code": exc.code, "message": exc.message},
         ) from exc
 
-    return parse_resume_bytes(content=validated.content, filename=validated.filename)
+    return await run_in_threadpool(
+        parse_resume_bytes, content=validated.content, filename=validated.filename
+    )

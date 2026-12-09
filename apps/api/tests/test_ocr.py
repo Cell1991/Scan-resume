@@ -1,0 +1,191 @@
+import io
+from pathlib import Path
+
+import fitz
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw, ImageFont
+import pytest
+
+from app.main import app
+from app.services import ocr
+from app.services.pdf_parser import parse_resume_bytes
+
+client = TestClient(app)
+
+THAI_FONT_CANDIDATES = (
+    "C:/Windows/Fonts/tahoma.ttf",
+    "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+)
+THAI_FONT = next((p for p in THAI_FONT_CANDIDATES if Path(p).exists()), None)
+
+needs_ocr = pytest.mark.skipif(
+    THAI_FONT is None or not ocr.is_ocr_available(),
+    reason="needs a Thai font and tessdata (python scripts/download_tessdata.py)",
+)
+
+RESUME_LINES = [
+    "สมชาย ใจดี",
+    "somchai@example.com  081-234-5678",
+    "ประสบการณ์ทำงาน",
+    "Developed REST APIs with Python and FastAPI",
+    "ลดเวลาประมวลผลลง 35%",
+    "การศึกษา",
+    "Chulalongkorn University",
+    "ทักษะ",
+    "Python, Docker, PostgreSQL",
+]
+
+
+def _resume_png() -> bytes:
+    img = Image.new("L", (2480, 1600), 255)
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.truetype(THAI_FONT, 52)
+    for i, line in enumerate(RESUME_LINES):
+        draw.text((150, 120 + i * 140), line, font=font, fill=0)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _pdf_with_image_page(text_first_page: bool) -> bytes:
+    doc = fitz.open()
+    if text_first_page:
+        page = doc.new_page()
+        page.insert_text(
+            (72, 72),
+            "Jane Doe\njane@example.com +66 81 234 5678\nExperience\n" + "Built data pipelines. " * 20,
+        )
+    page = doc.new_page(width=595, height=384)
+    page.insert_image(page.rect, stream=_resume_png())
+    return doc.tobytes()
+
+
+def test_clean_ocr_text_joins_split_sara_am():
+    assert ocr.clean_ocr_text("ทํ\nางาน ประมวลผลทํา") == "ทำงาน ประมวลผลทำ"
+
+
+@needs_ocr
+def test_image_resume_is_read_with_ocr():
+    parsed = parse_resume_bytes(_resume_png(), "resume.png")
+
+    assert parsed.metadata.text_source == "ocr"
+    assert parsed.metadata.file_type == "image"
+    assert parsed.ats_check.ocr_applied is True
+    assert parsed.contact.email == "somchai@example.com"
+    assert "081" in (parsed.contact.phone or "")
+    assert "FastAPI" in parsed.raw_text
+    assert "ประสบการณ์ทำงาน" in parsed.raw_text
+    # A real ATS still can't read an image, so it stays a critical issue.
+    scanned = [i for i in parsed.ats_check.issues if i.code == "SCANNED_PDF"]
+    assert scanned and scanned[0].severity == "critical"
+    assert "OCR" in scanned[0].message
+    assert not any(i.code == "IMAGES_DETECTED" for i in parsed.ats_check.issues)
+
+
+@needs_ocr
+def test_scanned_pdf_is_read_with_ocr():
+    parsed = parse_resume_bytes(_pdf_with_image_page(text_first_page=False), "scan.pdf")
+
+    assert parsed.ats_check.is_scanned_pdf is True
+    assert parsed.metadata.text_source == "ocr"
+    assert parsed.contact.email == "somchai@example.com"
+
+
+@needs_ocr
+def test_mixed_pdf_only_ocrs_image_pages():
+    parsed = parse_resume_bytes(_pdf_with_image_page(text_first_page=True), "mixed.pdf")
+
+    assert parsed.ats_check.is_scanned_pdf is False
+    assert parsed.metadata.text_source == "mixed"
+    assert parsed.metadata.ocr_page_count == 1
+    assert "jane@example.com" in parsed.raw_text  # native text kept
+    assert "somchai@example.com" in parsed.raw_text  # OCR text added
+    image_pages = [i for i in parsed.ats_check.issues if i.code == "IMAGE_ONLY_PAGES"]
+    assert image_pages and "2" in image_pages[0].message
+
+
+@needs_ocr
+def test_scan_endpoint_reports_ocr_source():
+    resp = client.post(
+        "/api/scan",
+        files={"file": ("resume.png", _resume_png(), "image/png")},
+        data={"job_description": "Python, FastAPI, Docker"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    info = {row["label"]: row["value"] for row in body["info"]}
+    assert info["วิธีอ่านข้อความ"] == "OCR (อ่านจากภาพ)"
+    assert info["อีเมล"] == "somchai@example.com"
+    assert body["atsPassed"] is False
+
+
+def test_falls_back_cleanly_when_ocr_unavailable(monkeypatch):
+    def unavailable(page):
+        raise ocr.OcrUnavailableError("no tessdata")
+
+    monkeypatch.setattr("app.services.pdf_parser.ocr_page", unavailable)
+    img = Image.new("RGB", (400, 300), "white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    parsed = parse_resume_bytes(buf.getvalue(), "resume.png")
+
+    assert parsed.metadata.text_source == "none"
+    assert parsed.ats_check.ocr_applied is False
+    scanned = [i for i in parsed.ats_check.issues if i.code == "SCANNED_PDF"]
+    assert scanned and "OCR ยังไม่พร้อม" in scanned[0].message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "๒สทนด๐ทยชด66@ ทน.ลอ๐.ไท",  # email read as Thai
+        "Designed with plans to extend into ลmobile application",  # Thai glued to English
+        "Languages :, โทล1 (Native), English(Intermediate)",
+        "AI-BASED WEB APPLICATION FOR DETECTING SCAM AND รเหเรหเพดMESSAGES",
+    ],
+)
+def test_detects_english_misread_as_thai(text):
+    assert ocr._looks_like_misread_english(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "พัฒนา REST API ด้วย Python และ FastAPI",
+        "ประสบการณ์ทำงาน",
+        "มหาวิทยาลัยนเรศวร ปี 2566",
+    ],
+)
+def test_keeps_genuine_thai_lines(text):
+    assert not ocr._looks_like_misread_english(text)
+
+
+def test_fix_bullets_joins_bullet_glyph_lines():
+    def line(text, width=200):
+        return {"bbox": (0, 0, width, 10), "text": text, "size": 10}
+
+    block = {
+        "bbox": (0, 0, 200, 60),
+        "lines": [line("๑", width=5), line("Developed the frontend"), line("๑ Built APIs"), line("e Added LINE alerts")],
+    }
+    ocr._fix_bullets(block, bulleted=True)
+    assert [l["text"] for l in block["lines"]] == [
+        "• Developed the frontend",
+        "• Built APIs",
+        "• Added LINE alerts",
+    ]
+
+
+def test_mask_photos_blanks_photo_but_keeps_text():
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    img = Image.new("RGB", (800, 400), "white")
+    img.paste(Image.fromarray(rng.integers(0, 255, (200, 160, 3), dtype=np.uint8)), (40, 40))
+    ImageDraw.Draw(img).text((300, 100), "Jane Doe", fill="black")
+
+    out = np.asarray(ocr._mask_photos(img))
+    assert (out[40:240, 40:200] == 255).all()  # photo gone
+    assert (out[95:120, 300:360] < 128).any()  # text kept

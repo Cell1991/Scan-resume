@@ -15,6 +15,13 @@ class Settings(BaseSettings):
     max_docx_compression_ratio: float = 100.0
     max_pdf_pages: int = 10
 
+    # OCR fallback for image-only PDF pages and image uploads (PyMuPDF built-in Tesseract)
+    ocr_enabled: bool = True
+    ocr_languages: str = "tha+eng"
+    ocr_dpi: int = 300
+    ocr_min_chars_per_page: int = 50  # pages with less native text than this are OCR'd
+    tessdata_dir: str = ""  # default: TESSDATA_PREFIX, then apps/api/tessdata
+
     # LLM Critique Settings (optional — falls back to deterministic bullet critique if unset)
     llm_provider: str = "gemini"
     gemini_api_key: str = ""

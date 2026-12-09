@@ -1,5 +1,6 @@
 import json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.schemas.scan import (
     KeywordComparisonItem,
@@ -30,6 +31,7 @@ router = APIRouter()
 
 ISSUE_TITLES_TH: dict[str, str] = {
     "SCANNED_PDF": "ไฟล์เป็นรูปภาพ (ATS อ่านข้อความไม่ได้)",
+    "IMAGE_ONLY_PAGES": "บางหน้าเป็นรูปภาพล้วน (ATS อ่านไม่ได้)",
     "BROKEN_ENCODING": "พบรหัสฟอนต์ผิดเพี้ยนในเอกสาร",
     "CONTACT_IN_HEADER_FOOTER": "ข้อมูลติดต่ออยู่ใน Header/Footer",
     "MISSING_CONTACT_INFO": "ข้อมูลติดต่อพื้นฐานไม่ครบถ้วน",
@@ -53,6 +55,13 @@ LANG_LABEL: dict[str, str] = {
     "th": "ไทย",
     "mixed": "ไทย / อังกฤษ",
     "unknown": "ไม่ระบุ",
+}
+
+TEXT_SOURCE_LABEL: dict[str, str] = {
+    "text": "ข้อความในไฟล์",
+    "ocr": "OCR (อ่านจากภาพ)",
+    "mixed": "ข้อความในไฟล์ + OCR",
+    "none": "อ่านข้อความไม่ได้",
 }
 
 
@@ -142,7 +151,10 @@ async def scan_resume(
             detail={"code": exc.code, "message": exc.message},
         ) from exc
 
-    parsed = parse_resume_bytes(content=validated.content, filename=validated.filename)
+    # Parsing (and OCR) is CPU-bound: run it off the event loop so other requests aren't blocked.
+    parsed = await run_in_threadpool(
+        parse_resume_bytes, content=validated.content, filename=validated.filename
+    )
     ats_score = parsed.ats_check.ats_readability_score
     bullet_audit = evaluate_bullet_impact(parsed.bullets, parsed.raw_text)
 
@@ -220,6 +232,10 @@ async def scan_resume(
         ScanInfoRow(
             label="ภาษาเอกสาร",
             value=LANG_LABEL.get(parsed.metadata.detected_language, "ไม่ระบุ"),
+        ),
+        ScanInfoRow(
+            label="วิธีอ่านข้อความ",
+            value=TEXT_SOURCE_LABEL.get(parsed.metadata.text_source, "ไม่ระบุ"),
         ),
     ]
 

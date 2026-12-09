@@ -1,0 +1,548 @@
+"""OCR fallback for image-only PDF pages and image resumes.
+
+Uses the Tesseract engine bundled inside PyMuPDF, so only the language models
+(*.traineddata) are required: run `python scripts/download_tessdata.py` once.
+
+Pipeline per page:
+1. Render at a resolution Tesseract likes (long side ~3000 px).
+2. Blank out photos (profile pictures OCR into junk characters).
+3. Full-page OCR with Thai + English.
+4. Re-read lines where English text was misread as Thai, using English only.
+5. Re-read inked regions the full-page pass skipped (Tesseract's layout analysis
+   drops very large display text, e.g. a name heading, sitting beside small text).
+
+Output is PyMuPDF-style text blocks in page coordinates, so the existing layout
+logic (columns, header/footer zones, reading order) keeps working.
+"""
+
+from collections import deque
+from functools import lru_cache
+import io
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+import fitz  # PyMuPDF
+import numpy as np
+from PIL import Image, ImageOps
+
+from app.core.config import get_settings
+
+TextBlock = tuple[float, float, float, float, str]
+Rect = tuple[float, float, float, float]
+
+_API_ROOT = Path(__file__).resolve().parents[2]
+_IMAGE_DPI = 300
+_MAX_UPLOAD_LONG_SIDE = 5000  # cap huge phone photos before anything else
+_TARGET_LONG_SIDE_PX = 3000  # ~10pt text ends up ~40 px tall: Tesseract's sweet spot
+_MAX_LONG_SIDE_PX = 4500
+_MIN_ZOOM = _IMAGE_DPI / 72
+
+_MAX_LINE_REREADS = 20
+_MAX_REGION_REREADS = 10
+
+# Tesseract emits SARA AM as NIKHAHIT + SARA AA, sometimes split across lines.
+_SARA_AM_RE = re.compile("ํ\\s*า")
+_THAI_RUN_RE = re.compile(r"[฀-๿]+")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+_ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
+# A Thai digit touching a Thai letter ("๒สทนด๐ทย") never happens in real Thai text.
+_THAI_DIGIT_IN_WORD_RE = re.compile(r"[\u0e01-\u0e4e][\u0e50-\u0e59]|[\u0e50-\u0e59][\u0e01-\u0e4e]")
+_EMAIL_OR_URL_HINT_RE = re.compile(r"@|www|\.(?:com|net|org|io|dev|ac|co|th)\b|/", re.IGNORECASE)
+_ALNUM_RE = re.compile(r"[0-9A-Za-zก-ฮ]")
+# Round bullet glyphs that Tesseract reads as Thai digits or stray symbols.
+_BULLET_ONLY_RE = re.compile(r"^\s*[๑๐•●©®«°·eo*]\s*$")
+_LEADING_THAI_BULLET_RE = re.compile(r"^\s*[๑๐]\s*(?=[A-Za-z0-9\"“(])")
+# "e Added ..." / "o Built ...": a misread bullet, trusted only inside a bulleted list.
+_LEADING_LATIN_BULLET_RE = re.compile(r"^\s*[eo©®]\s+(?=[A-Z])")
+
+
+class OcrUnavailableError(RuntimeError):
+    """Raised when OCR is disabled or no language models are installed."""
+
+
+@lru_cache
+def _resolve_ocr_config() -> tuple[str, str] | None:
+    """Return (tessdata_dir, language_string), or None if OCR cannot run."""
+    cfg = get_settings()
+    if not cfg.ocr_enabled:
+        return None
+
+    candidates = [
+        cfg.tessdata_dir,
+        os.environ.get("TESSDATA_PREFIX"),
+        str(_API_ROOT / "tessdata"),
+    ]
+    for directory in candidates:
+        if not directory or not os.path.isdir(directory):
+            continue
+        langs = [
+            lang
+            for lang in cfg.ocr_languages.split("+")
+            if os.path.isfile(os.path.join(directory, f"{lang}.traineddata"))
+        ]
+        if langs:
+            return directory, "+".join(langs)
+    return None
+
+
+def is_ocr_available() -> bool:
+    return _resolve_ocr_config() is not None
+
+
+def clean_ocr_text(text: str) -> str:
+    return _SARA_AM_RE.sub("ำ", text)
+
+
+# --------------------------------------------------------------------------- public API
+
+
+def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
+    """OCR one page.
+
+    Returns text blocks (x0, y0, x1, y1, text) in page coordinates, plus a
+    PyMuPDF-style "dict" (blocks → lines → spans with font sizes) for callers
+    that need typography, such as candidate-name detection.
+    """
+    resolved = _resolve_ocr_config()
+    if resolved is None:
+        raise OcrUnavailableError("OCR language data not found")
+    tessdata, language = resolved
+
+    rect = page.rect
+    long_side = max(rect.width, rect.height, 1.0)
+    zoom = min(max(_TARGET_LONG_SIDE_PX / long_side, _MIN_ZOOM), _MAX_LONG_SIDE_PX / long_side)
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False, colorspace=fitz.csRGB)
+    img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    img = _mask_photos(img)
+
+    ctx = _OcrContext(img=img, zoom=zoom, origin=(rect.x0, rect.y0), tessdata=tessdata)
+
+    blocks = ctx.read(fitz.Rect(rect), language)
+    for extra in _reread_fragmented_rows(ctx, blocks, language):
+        _place_block(blocks, extra)
+    if "eng" in language.split("+") and language != "eng":
+        _reread_misread_english_lines(ctx, blocks)
+    for extra in _read_skipped_regions(ctx, blocks, language):
+        _place_block(blocks, extra)
+
+    page_is_bulleted = sum(_is_bullet_line(l["text"]) for b in blocks for l in b["lines"]) >= 2
+    for block in blocks:
+        _fix_bullets(block, page_is_bulleted)
+
+    text_blocks: list[TextBlock] = []
+    for block in blocks:
+        text = "\n".join(line["text"] for line in block["lines"] if line["text"].strip())
+        if text.strip():
+            x0, y0, x1, y1 = block["bbox"]
+            text_blocks.append((x0, y0, x1, y1, text + "\n"))
+
+    page_dict = {
+        "blocks": [
+            {
+                "type": 0,
+                "bbox": block["bbox"],
+                "lines": [
+                    {"bbox": line["bbox"], "spans": [{"text": line["text"], "size": line["size"]}]}
+                    for line in block["lines"]
+                ],
+            }
+            for block in blocks
+        ]
+    }
+    return text_blocks, page_dict
+
+
+def image_to_pdf_document(content: bytes) -> fitz.Document:
+    """Wrap an uploaded image (PNG/JPEG/WebP) as a one-page PDF at 300 DPI.
+
+    Applies EXIF rotation (phone photos), flattens transparency and caps the size.
+    Upscaling for OCR happens later, at render time, in `ocr_page`.
+    """
+    with Image.open(io.BytesIO(content)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ("RGB", "L"):
+            background = Image.new("RGB", img.size, "white")
+            rgba = img.convert("RGBA")
+            background.paste(rgba, mask=rgba.split()[-1])
+            img = background
+
+        long_side = max(img.size)
+        if long_side > _MAX_UPLOAD_LONG_SIDE:
+            scale = _MAX_UPLOAD_LONG_SIDE / long_side
+            img = img.resize(
+                (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", dpi=(_IMAGE_DPI, _IMAGE_DPI))
+
+    with fitz.open(stream=buf.getvalue(), filetype="png") as img_doc:
+        pdf_bytes = img_doc.convert_to_pdf()
+    return fitz.open(stream=pdf_bytes, filetype="pdf")
+
+
+# --------------------------------------------------------------------------- OCR core
+
+
+class _OcrContext:
+    """A rendered page image plus the transform between page points and image pixels."""
+
+    def __init__(self, img: Image.Image, zoom: float, origin: tuple[float, float], tessdata: str):
+        self.img = img
+        self.zoom = zoom
+        self.origin = origin
+        self.tessdata = tessdata
+        self.rereads = 0
+
+    def to_px(self, r: Rect, pad: float = 0) -> tuple[int, int, int, int]:
+        ox, oy = self.origin
+        return (
+            max(0, int((r[0] - ox) * self.zoom - pad)),
+            max(0, int((r[1] - oy) * self.zoom - pad)),
+            min(self.img.width, int((r[2] - ox) * self.zoom + pad)),
+            min(self.img.height, int((r[3] - oy) * self.zoom + pad)),
+        )
+
+    def to_pts(self, px: tuple[int, int, int, int]) -> fitz.Rect:
+        ox, oy = self.origin
+        return fitz.Rect(
+            ox + px[0] / self.zoom,
+            oy + px[1] / self.zoom,
+            ox + px[2] / self.zoom,
+            oy + px[3] / self.zoom,
+        )
+
+    def read(self, area: fitz.Rect, language: str, pad_px: int = 0) -> list[dict[str, Any]]:
+        """OCR the part of the page image under `area`; return blocks in page coordinates."""
+        px = self.to_px(tuple(area), pad=pad_px)
+        if px[2] - px[0] < 4 or px[3] - px[1] < 4:
+            return []
+        crop = self.img.crop(px)
+        crop_rect = self.to_pts(px)
+
+        buf = io.BytesIO()
+        crop.save(buf, format="PNG")
+        with fitz.open() as doc:
+            tmp = doc.new_page(width=crop_rect.width, height=crop_rect.height)
+            tmp.insert_image(tmp.rect, stream=buf.getvalue())
+            textpage = tmp.get_textpage_ocr(
+                language=language,
+                dpi=max(72, round(self.zoom * 72)),
+                full=True,
+                tessdata=self.tessdata,
+            )
+            raw = tmp.get_text("dict", textpage=textpage)
+
+        dx, dy = crop_rect.x0, crop_rect.y0
+        blocks: list[dict[str, Any]] = []
+        for b in raw.get("blocks", []):
+            if b.get("type") != 0:
+                continue
+            lines = []
+            for line in b.get("lines", []):
+                spans = line.get("spans", [])
+                text = clean_ocr_text("".join(s.get("text", "") for s in spans)).strip()
+                if not text:
+                    continue
+                lx0, ly0, lx1, ly1 = line["bbox"]
+                size = max((float(s.get("size", 0)) for s in spans), default=0.0)
+                lines.append({
+                    "bbox": (lx0 + dx, ly0 + dy, lx1 + dx, ly1 + dy),
+                    "text": text,
+                    "size": size or (ly1 - ly0) * 0.8,
+                })
+            if lines:
+                bx0, by0, bx1, by1 = b["bbox"]
+                blocks.append({"bbox": (bx0 + dx, by0 + dy, bx1 + dx, by1 + dy), "lines": lines})
+        return blocks
+
+
+def _mask_photos(img: Image.Image, cell: int = 16) -> Image.Image:
+    """Paint photographic regions white.
+
+    A region counts as a photo when it is a large patch of mid-tone or saturated
+    pixels with many distinct colours. Text, rules and flat colour banners have
+    few colours, so they are kept.
+    """
+    rgb = np.asarray(img, dtype=np.uint8)
+    h, w = rgb.shape[:2]
+    gh, gw = h // cell, w // cell
+    if gh < 4 or gw < 4:
+        return img
+
+    gray = rgb.mean(axis=2)
+    sat = rgb.max(axis=2).astype(np.int16) - rgb.min(axis=2).astype(np.int16)
+    pictorial = ((gray > 50) & (gray < 215)) | ((sat > 60) & (gray < 245))
+    frac = pictorial[: gh * cell, : gw * cell].reshape(gh, cell, gw, cell).mean(axis=(1, 3))
+
+    out = img
+    for gy0, gx0, gy1, gx1 in _components(frac > 0.5):
+        if gy1 - gy0 < 4 or gx1 - gx0 < 4:  # under ~64 px: icons/bullets, leave them
+            continue
+        y0, x0, y1, x1 = gy0 * cell, gx0 * cell, gy1 * cell, gx1 * cell
+        patch = rgb[y0:y1, x0:x1] >> 4  # 16 levels per channel
+        colours = np.unique(
+            (patch[..., 0].astype(np.int32) << 8) | (patch[..., 1].astype(np.int32) << 4) | patch[..., 2]
+        ).size
+        if colours < 150:  # flat banner / shaded box with text: keep
+            continue
+        # The photo edge rarely lines up with the cell grid: take in neighbouring
+        # cells that are partly photo so no sliver is left to OCR into junk.
+        if gy0 > 0 and frac[gy0 - 1, gx0:gx1].max() > 0.1:
+            y0 -= cell
+        if gy1 < gh and frac[gy1, gx0:gx1].max() > 0.1:
+            y1 += cell
+        if gx0 > 0 and frac[gy0:gy1, gx0 - 1].max() > 0.1:
+            x0 -= cell
+        if gx1 < gw and frac[gy0:gy1, gx1].max() > 0.1:
+            x1 += cell
+        if out is img:
+            out = img.copy()
+        out.paste((255, 255, 255), (x0, y0, x1, y1))
+    return out
+
+
+def _components(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Bounding boxes (y0, x0, y1, x1; end-exclusive) of 8-connected True regions."""
+    seen = np.zeros_like(mask, dtype=bool)
+    h, w = mask.shape
+    boxes = []
+    for sy, sx in zip(*np.nonzero(mask)):
+        if seen[sy, sx]:
+            continue
+        seen[sy, sx] = True
+        queue = deque([(sy, sx)])
+        y0 = y1 = sy
+        x0 = x1 = sx
+        while queue:
+            y, x = queue.popleft()
+            y0, y1, x0, x1 = min(y0, y), max(y1, y), min(x0, x), max(x1, x)
+            for ny in (y - 1, y, y + 1):
+                for nx in (x - 1, x, x + 1):
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        queue.append((ny, nx))
+        boxes.append((int(y0), int(x0), int(y1) + 1, int(x1) + 1))
+    return boxes
+
+
+# --------------------------------------------------------------------------- repair passes
+
+
+def _looks_like_misread_english(text: str) -> bool:
+    """True when a line's Thai characters are almost certainly misread English.
+
+    Signs of junk Thai: Thai digits inside Thai words ("๒สทนด๐ทย" for an email),
+    Thai next to '@' / '.com' / '/', or Thai glued to Latin letters or digits
+    ("ลmobile", "โทล1"). Genuine Thai words in a mixed line ("พัฒนา REST API")
+    stand on their own, separated by spaces, so they are left alone.
+    """
+    thai_runs = list(_THAI_RUN_RE.finditer(text))
+    if not thai_runs:
+        return False
+    if _THAI_DIGIT_IN_WORD_RE.search(text):
+        return True
+    if _EMAIL_OR_URL_HINT_RE.search(text):
+        return True
+    latin = len(_LATIN_RE.findall(text))
+    thai = sum(len(m.group()) for m in thai_runs)
+    if latin < 4 or latin < 2 * thai:
+        return False
+    for m in thai_runs:
+        before = text[m.start() - 1] if m.start() > 0 else " "
+        after = text[m.end()] if m.end() < len(text) else " "
+        glued = bool(_ASCII_ALNUM_RE.match(before) or _ASCII_ALNUM_RE.match(after))
+        if not glued and len(m.group()) >= 3:
+            return False  # a free-standing Thai word: real Thai content
+    return True
+
+
+def _reread_misread_english_lines(ctx: _OcrContext, blocks: list[dict[str, Any]]) -> None:
+    for block in blocks:
+        for line in block["lines"]:
+            if ctx.rereads >= _MAX_LINE_REREADS:
+                return
+            if not _looks_like_misread_english(line["text"]):
+                continue
+            ctx.rereads += 1
+            reread = ctx.read(fitz.Rect(line["bbox"]), "eng", pad_px=6)
+            text = " ".join(l["text"] for b in reread for l in b["lines"]).strip()
+            old_latin = len(_LATIN_RE.findall(line["text"]))
+            new_latin = len(_LATIN_RE.findall(text))
+            if new_latin >= max(3, old_latin * 0.8):
+                line["text"] = text
+
+
+def _reread_fragmented_rows(
+    ctx: _OcrContext,
+    blocks: list[dict[str, Any]],
+    language: str,
+) -> list[dict[str, Any]]:
+    """Re-read clusters of tiny overlapping lines.
+
+    Right-aligned bold text such as "Jun 2023 - Present" sometimes comes back as
+    "Jun / 2023 - 5 / t / an / mene": several short lines piled into one spot.
+    Read just that spot again, where it is usually recognised whole.
+    """
+    lines = [(block, line) for block in blocks for line in block["lines"]]
+    groups: list[list[int]] = []
+    assigned: dict[int, int] = {}
+    for i, (_, a) in enumerate(lines):
+        ra = fitz.Rect(a["bbox"])
+        ra = fitz.Rect(ra.x0 - 15, ra.y0, ra.x1 + 15, ra.y1)
+        for j in range(i):
+            if fitz.Rect(lines[j][1]["bbox"]).intersects(ra) and j in assigned:
+                g = assigned[j]
+                if i in assigned and assigned[i] != g:  # merge two groups
+                    old = assigned[i]
+                    for k in groups[old]:
+                        assigned[k] = g
+                    groups[g].extend(groups[old])
+                    groups[old] = []
+                elif i not in assigned:
+                    assigned[i] = g
+                    groups[g].append(i)
+        if i not in assigned:
+            assigned[i] = len(groups)
+            groups.append([i])
+
+    found: list[dict[str, Any]] = []
+    for group in groups:
+        if len(group) < 3 or ctx.rereads >= _MAX_LINE_REREADS:
+            continue
+        members = [lines[k] for k in group]
+        if sum(len(line["text"]) for _, line in members) / len(members) > 8:
+            continue  # normal lines, just close together
+        area = fitz.Rect(members[0][1]["bbox"])
+        for _, line in members:
+            area |= fitz.Rect(line["bbox"])
+        ctx.rereads += 1
+        reread = ctx.read(area, language, pad_px=12)
+        new_lines = [l for b in reread for l in b["lines"]]
+        if not new_lines or len(new_lines) >= len(members):
+            continue
+        for block, line in members:
+            if line in block["lines"]:
+                block["lines"].remove(line)
+        found.extend(reread)
+    blocks[:] = [b for b in blocks if b["lines"]]
+    return found
+
+
+def _read_skipped_regions(
+    ctx: _OcrContext,
+    blocks: list[dict[str, Any]],
+    language: str,
+    cell: int = 16,
+) -> list[dict[str, Any]]:
+    """OCR inked areas that no recognised line covers (e.g. a large name heading)."""
+    gray = np.asarray(ctx.img.convert("L"))
+    residual = gray < 128
+    for block in blocks:
+        for line in block["lines"]:
+            x0, y0, x1, y1 = ctx.to_px(line["bbox"], pad=6)
+            residual[y0:y1, x0:x1] = False
+
+    h, w = residual.shape
+    gh, gw = h // cell, w // cell
+    if gh == 0 or gw == 0:
+        return []
+    ink = residual[: gh * cell, : gw * cell].reshape(gh, cell, gw, cell).sum(axis=(1, 3))
+    inked = ink >= cell
+    # Bridge letter/word gaps so "PANUPONG PHAIWAN" is one region, not four.
+    bridged = inked.copy()
+    for shift in (1, 2, 3):
+        bridged[:, shift:] |= inked[:, :-shift]
+        bridged[:, :-shift] |= inked[:, shift:]
+    candidates = []
+    for gy0, gx0, gy1, gx1 in _components(bridged):
+        real = inked[gy0:gy1, gx0:gx1]
+        # Need some height (skips horizontal rules) and width (skips stray specks).
+        if gy1 - gy0 < 2 or gx1 - gx0 < 3 or not real.any():
+            continue
+        candidates.append((int(ink[gy0:gy1, gx0:gx1].sum()), (gx0 * cell, gy0 * cell, gx1 * cell, gy1 * cell)))
+
+    found: list[dict[str, Any]] = []
+    for _, px in sorted(candidates, reverse=True)[:_MAX_REGION_REREADS]:
+        area = ctx.to_pts(px)
+        # Lines the region touches were probably read badly too ("Jun / 2023 - 5 / t"):
+        # take them out and re-read the whole band together.
+        touch = fitz.Rect(area.x0 - 8, area.y0 - 2, area.x1 + 8, area.y1 + 2)
+        taken: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for block in blocks:
+            for line in block["lines"]:
+                if fitz.Rect(line["bbox"]).intersects(touch):
+                    taken.append((block, line))
+                    area |= fitz.Rect(line["bbox"])
+        old_alnum = sum(len(_ALNUM_RE.findall(line["text"])) for _, line in taken)
+
+        reread = ctx.read(area, language, pad_px=12)
+        for block in reread:
+            block["lines"] = [
+                line for line in block["lines"] if len(_ALNUM_RE.findall(line["text"])) >= 2
+            ]
+        reread = [b for b in reread if b["lines"]]
+        new_alnum = sum(len(_ALNUM_RE.findall(l["text"])) for b in reread for l in b["lines"])
+        if new_alnum <= old_alnum:
+            continue  # no better than what we had: keep the original lines
+        for block, line in taken:
+            if line in block["lines"]:
+                block["lines"].remove(line)
+        found.extend(reread)
+    blocks[:] = [b for b in blocks if b["lines"]]
+    return found
+
+
+def _place_block(blocks: list[dict[str, Any]], extra: dict[str, Any]) -> None:
+    """Put re-read lines into the existing block that spans their row, else add a new block.
+
+    Keeps reading order natural: a re-read "Jun 2023 - Present" lands next to
+    "Naresuan University" instead of after the whole section.
+    """
+    for line in extra["lines"]:
+        lx0, ly0, lx1, ly1 = line["bbox"]
+        cy = (ly0 + ly1) / 2
+        host = None
+        for block in blocks:
+            bx0, by0, bx1, by1 = block["bbox"]
+            if by0 <= cy <= by1:
+                gap = max(bx0 - lx1, lx0 - bx1, 0)
+                if host is None or gap < host[0]:
+                    host = (gap, block)
+        if host is None:
+            blocks.append({"bbox": line["bbox"], "lines": [line]})
+            continue
+        block = host[1]
+        block["lines"].append(line)
+        block["lines"].sort(key=lambda l: (round(l["bbox"][1] / 4.0), l["bbox"][0]))
+        block["bbox"] = tuple(fitz.Rect(block["bbox"]) | fitz.Rect(line["bbox"]))
+
+
+def _is_bullet_line(text: str) -> bool:
+    return bool(
+        _BULLET_ONLY_RE.match(text)
+        or _LEADING_THAI_BULLET_RE.match(text)
+        or text.lstrip().startswith("•")
+    )
+
+
+def _fix_bullets(block: dict[str, Any], bulleted: bool) -> None:
+    """Turn OCR'd bullet glyphs back into '•' and join bullet-only lines with their text."""
+    merged: list[dict[str, Any]] = []
+    pending_bullet = False
+    for line in block["lines"]:
+        text = line["text"]
+        if _BULLET_ONLY_RE.match(text) and (line["bbox"][2] - line["bbox"][0]) < 20:
+            pending_bullet = True
+            continue
+        text = _LEADING_THAI_BULLET_RE.sub("• ", text)
+        if bulleted:
+            text = _LEADING_LATIN_BULLET_RE.sub("• ", text)
+        if pending_bullet and not text.startswith("•"):
+            text = "• " + text
+        pending_bullet = False
+        merged.append({**line, "text": text})
+    block["lines"] = merged

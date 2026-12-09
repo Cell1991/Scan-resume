@@ -11,7 +11,7 @@ from app.schemas.scan import ContactInfo
 ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 PHONE_CANDIDATE_RE = re.compile(
-    r"(?<!\d)(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\d)"
+    r"(?<!\d)(?:\(?\+?\d{1,3}\)?[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\d)"
 )
 DATE_RANGE_RE = re.compile(r"^(?:19|20)\d{2}[\s.-]+(?:19|20)\d{2}$")
 LINKEDIN_RE = re.compile(

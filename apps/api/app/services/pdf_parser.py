@@ -13,12 +13,18 @@ import re
 from docx import Document
 import fitz  # PyMuPDF
 
+from app.core.config import get_settings
 from app.schemas.scan import (
     AtsIssue,
     AtsLayoutCheck,
     ContactInfo,
     DocumentMetadata,
     ParsedResume,
+)
+from app.services.ocr import (
+    OcrUnavailableError,
+    image_to_pdf_document,
+    ocr_page,
 )
 from app.services.section_parser import (
     detect_language,
@@ -50,6 +56,9 @@ class _ExtractionArtifacts:
     has_broken_encoding: bool = False
     is_scanned_pdf: bool = False
     fonts: list[str] = field(default_factory=list)
+    # 1-based numbers of pages whose text came from OCR instead of the native text layer
+    ocr_pages: list[int] = field(default_factory=list)
+    ocr_unavailable: bool = False
 
 
 def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
@@ -63,14 +72,7 @@ def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
         artifacts = _extract_docx(content)
     else:
         file_type = "image"
-        artifacts = _ExtractionArtifacts(
-            raw_text="",
-            body_text="",
-            header_footer_text="",
-            page_count=1,
-            has_images=True,
-            is_scanned_pdf=True,
-        )
+        artifacts = _extract_image(content)
 
     normalized_raw = normalize_text(artifacts.raw_text)
     normalized_body = normalize_text(artifacts.body_text)
@@ -112,6 +114,8 @@ def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
         bullet_count=len(bullets),
         detected_language=language,
         fonts=artifacts.fonts,
+        text_source=_text_source(artifacts, has_text=bool(normalized_raw)),
+        ocr_page_count=len(artifacts.ocr_pages),
     )
 
     return ParsedResume(
@@ -247,14 +251,30 @@ def _has_broken_encoding(text: str) -> bool:
     return replacement_count >= 3 or (pua_count / max(len(text), 1)) > 0.02
 
 
-def _extract_pdf_name_hint(page: fitz.Page) -> str | None:
+def _text_source(artifacts: _ExtractionArtifacts, has_text: bool) -> str:
+    if not has_text:
+        return "none"
+    if not artifacts.ocr_pages:
+        return "text"
+    if len(artifacts.ocr_pages) >= artifacts.page_count:
+        return "ocr"
+    return "mixed"
+
+
+def _extract_pdf_name_hint(
+    page: fitz.Page,
+    ocr_dict: dict | None = None,
+) -> str | None:
     """Find the largest-font plausible person name in the upper 38% of page 1,
     joining stacked surname / nickname lines immediately below it.
     """
-    try:
-        page_dict = page.get_text("dict")
-    except Exception:
-        return None
+    if ocr_dict is not None:
+        page_dict = ocr_dict
+    else:
+        try:
+            page_dict = page.get_text("dict")
+        except Exception:
+            return None
 
     max_y = page.rect.height * 0.38
     lines_info: list[tuple[float, float, float, float, float, str]] = []
@@ -310,90 +330,135 @@ def _extract_pdf_name_hint(page: fitz.Page) -> str | None:
 def _extract_pdf(content: bytes) -> _ExtractionArtifacts:
     doc = fitz.open(stream=content, filetype="pdf")
     try:
-        page_count = len(doc)
-        all_pages_text: list[str] = []
-        body_pages_text: list[str] = []
-        hf_pages_text: list[str] = []
-
-        has_multi_column = False
-        has_tables = False
-        has_images = False
-        font_names: set[str] = set()
-        candidate_name_hint = _extract_pdf_name_hint(doc[0]) if page_count > 0 else None
-
-        for page in doc:
-            rect = page.rect
-            blocks = page.get_text("blocks")
-            text_blocks: list[tuple[float, float, float, float, str]] = []
-
-            for b in blocks:
-                x0, y0, x1, y1, text, _, block_type = b
-                if block_type == 0 and isinstance(text, str) and text.strip():
-                    text_blocks.append((x0, y0, x1, y1, text))
-                elif block_type == 1:
-                    has_images = True
-
-            if page.get_images(full=False):
-                has_images = True
-
-            for font_entry in page.get_fonts(full=False):
-                if len(font_entry) >= 4 and font_entry[3]:
-                    # Strip subset prefix like "ABCDEE+Calibri" -> "Calibri"
-                    clean_font = str(font_entry[3]).split("+")[-1]
-                    font_names.add(clean_font)
-
-            try:
-                tables = page.find_tables()
-                if tables and len(tables.tables) > 0:
-                    has_tables = True
-            except Exception:
-                pass
-
-            split_x = _detect_column_split(text_blocks, rect.width, rect.height)
-            if split_x is not None:
-                has_multi_column = True
-
-            page_text = _reconstruct_page_reading_order(text_blocks, split_x)
-            all_pages_text.append(page_text)
-
-            # Separate extreme top/bottom 8% margin zones for header/footer contact audit
-            body_blocks = [
-                b for b in text_blocks
-                if b[3] > rect.height * 0.08 and b[1] < rect.height * 0.92
-            ]
-            hf_blocks = [
-                b for b in text_blocks
-                if b[3] <= rect.height * 0.08 or b[1] >= rect.height * 0.92
-            ]
-            body_pages_text.append(
-                _reconstruct_page_reading_order(body_blocks, split_x)
-            )
-            hf_pages_text.append(
-                "\n".join(b[4].strip() for b in hf_blocks if b[4].strip())
-            )
-
-        raw_text = "\n\n".join(t for t in all_pages_text if t).strip()
-        body_text = "\n\n".join(t for t in body_pages_text if t).strip()
-        hf_text = "\n".join(t for t in hf_pages_text if t).strip()
-
-        chars_per_page = len(raw_text) / max(page_count, 1)
-        is_scanned_pdf = chars_per_page < 50
-
-        return _ExtractionArtifacts(
-            raw_text=raw_text,
-            body_text=body_text,
-            header_footer_text=hf_text,
-            page_count=page_count,
-            candidate_name_hint=candidate_name_hint,
-            has_multi_column=has_multi_column,
-            has_tables=has_tables,
-            has_images=has_images,
-            has_broken_encoding=_has_broken_encoding(raw_text),
-            is_scanned_pdf=is_scanned_pdf,
-            fonts=sorted(font_names),
-        )
+        return _extract_document(doc)
     finally:
         doc.close()
+
+
+def _extract_image(content: bytes) -> _ExtractionArtifacts:
+    """OCR an uploaded image resume through the same layout pipeline as PDFs."""
+    doc = image_to_pdf_document(content)
+    try:
+        artifacts = _extract_document(doc, force_ocr=True)
+    finally:
+        doc.close()
+    # The whole file is one picture: SCANNED_PDF already covers it, so don't double-penalise.
+    artifacts.is_scanned_pdf = True
+    artifacts.has_images = False
+    artifacts.has_tables = False
+    return artifacts
+
+
+def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _ExtractionArtifacts:
+    """Extract text page by page, falling back to OCR for pages without a usable text layer."""
+    min_chars = get_settings().ocr_min_chars_per_page
+    page_count = len(doc)
+    all_pages_text: list[str] = []
+    body_pages_text: list[str] = []
+    hf_pages_text: list[str] = []
+
+    has_multi_column = False
+    has_tables = False
+    has_images = False
+    font_names: set[str] = set()
+    candidate_name_hint: str | None = None
+    native_char_total = 0
+    ocr_pages: list[int] = []
+    ocr_unavailable = False
+
+    for page_index, page in enumerate(doc):
+        rect = page.rect
+        blocks = page.get_text("blocks")
+        text_blocks: list[tuple[float, float, float, float, str]] = []
+
+        for b in blocks:
+            x0, y0, x1, y1, text, _, block_type = b
+            if block_type == 0 and isinstance(text, str) and text.strip():
+                text_blocks.append((x0, y0, x1, y1, text))
+            elif block_type == 1:
+                has_images = True
+
+        native_chars = sum(len(b[4].strip()) for b in text_blocks)
+        native_char_total += native_chars
+        ocr_dict: dict | None = None
+
+        # Image-only page (scan, photo, or text flattened to vector outlines): try OCR.
+        if (force_ocr or native_chars < min_chars) and not ocr_unavailable:
+            try:
+                ocr_blocks, ocr_dict = ocr_page(page)
+            except OcrUnavailableError:
+                ocr_unavailable = True
+            else:
+                if sum(len(b[4].strip()) for b in ocr_blocks) > native_chars:
+                    text_blocks = ocr_blocks
+                    ocr_pages.append(page_index + 1)
+                else:
+                    ocr_dict = None
+
+        if page_index == 0:
+            candidate_name_hint = _extract_pdf_name_hint(page, ocr_dict=ocr_dict)
+
+        if page.get_images(full=False):
+            has_images = True
+
+        for font_entry in page.get_fonts(full=False):
+            if len(font_entry) >= 4 and font_entry[3]:
+                # Strip subset prefix like "ABCDEE+Calibri" -> "Calibri"
+                clean_font = str(font_entry[3]).split("+")[-1]
+                font_names.add(clean_font)
+
+        try:
+            tables = page.find_tables()
+            if tables and len(tables.tables) > 0:
+                has_tables = True
+        except Exception:
+            pass
+
+        split_x = _detect_column_split(text_blocks, rect.width, rect.height)
+        if split_x is not None:
+            has_multi_column = True
+
+        page_text = _reconstruct_page_reading_order(text_blocks, split_x)
+        all_pages_text.append(page_text)
+
+        # Separate extreme top/bottom 8% margin zones for header/footer contact audit
+        body_blocks = [
+            b for b in text_blocks
+            if b[3] > rect.height * 0.08 and b[1] < rect.height * 0.92
+        ]
+        hf_blocks = [
+            b for b in text_blocks
+            if b[3] <= rect.height * 0.08 or b[1] >= rect.height * 0.92
+        ]
+        body_pages_text.append(
+            _reconstruct_page_reading_order(body_blocks, split_x)
+        )
+        hf_pages_text.append(
+            "\n".join(b[4].strip() for b in hf_blocks if b[4].strip())
+        )
+
+    raw_text = "\n\n".join(t for t in all_pages_text if t).strip()
+    body_text = "\n\n".join(t for t in body_pages_text if t).strip()
+    hf_text = "\n".join(t for t in hf_pages_text if t).strip()
+
+    # "Scanned" describes what a real ATS sees: judged on the native text layer, not OCR output.
+    is_scanned_pdf = native_char_total / max(page_count, 1) < min_chars
+
+    return _ExtractionArtifacts(
+        raw_text=raw_text,
+        body_text=body_text,
+        header_footer_text=hf_text,
+        page_count=page_count,
+        candidate_name_hint=candidate_name_hint,
+        has_multi_column=has_multi_column,
+        has_tables=has_tables,
+        has_images=has_images,
+        has_broken_encoding=_has_broken_encoding(raw_text),
+        is_scanned_pdf=is_scanned_pdf,
+        fonts=sorted(font_names),
+        ocr_pages=ocr_pages,
+        ocr_unavailable=ocr_unavailable,
+    )
 
 
 def _extract_docx(content: bytes) -> _ExtractionArtifacts:
@@ -470,15 +535,45 @@ def _build_ats_audit(
 ) -> AtsLayoutCheck:
     score = 100
     issues: list[AtsIssue] = []
+    ocr_applied = bool(artifacts.ocr_pages)
+    # Content checks need text: native text layer, or OCR output when the file is an image.
+    has_content = not artifacts.is_scanned_pdf or ocr_applied
 
     if artifacts.is_scanned_pdf:
         score -= 80
+        if ocr_applied:
+            message = (
+                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (เป็นภาพสแกนหรือรูปภาพ) "
+                "ระบบของเราใช้ OCR อ่านเนื้อหาเพื่อวิเคราะห์ให้แล้ว แต่ ATS ของบริษัทส่วนใหญ่ไม่ทำ OCR "
+                "จึงอาจมองเห็นไฟล์นี้เป็นหน้าว่าง"
+            )
+        elif artifacts.ocr_unavailable:
+            message = (
+                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (คาดว่าเกิดจากการสแกนหรือบันทึกเป็นไฟล์ภาพ) "
+                "และขณะนี้ระบบ OCR ยังไม่พร้อมใช้งาน จึงวิเคราะห์เนื้อหาไม่ได้"
+            )
+        else:
+            message = (
+                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ และ OCR ก็อ่านข้อความไม่ออก "
+                "(ภาพอาจเบลอ เอียง หรือความละเอียดต่ำเกินไป)"
+            )
         issues.append(
             AtsIssue(
                 code="SCANNED_PDF",
                 severity="critical",
-                message="ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (คาดว่าเกิดจากการสแกนหรือบันทึกเป็นไฟล์ภาพ)",
-                recommendation="ระบบคัดกรองอัตโนมัติ (ATS) จะมองไม่เห็นข้อมูลทั้งหมดในไฟล์ แนะนำให้ส่งออกเป็น PDF จาก Word, Google Docs หรือ LaTeX โดยตรง (ทดสอบเบื้องต้นโดยลองลากเมาส์คลุมข้อความในไฟล์ ถ้าคลุมได้แสดงว่าใช้งานได้)",
+                message=message,
+                recommendation="แนะนำให้ส่งออกเป็น PDF จาก Word, Google Docs หรือ LaTeX โดยตรง (ทดสอบเบื้องต้นโดยลองลากเมาส์คลุมข้อความในไฟล์ ถ้าคลุมได้แสดงว่าใช้งานได้)",
+            )
+        )
+    elif ocr_applied:
+        pages = ", ".join(str(n) for n in artifacts.ocr_pages)
+        score -= 15
+        issues.append(
+            AtsIssue(
+                code="IMAGE_ONLY_PAGES",
+                severity="warning",
+                message=f"หน้า {pages} เป็นรูปภาพล้วน ไม่มีข้อความที่ ATS อ่านได้ (ระบบของเราใช้ OCR อ่านแทนเพื่อวิเคราะห์ให้)",
+                recommendation="ATS จะข้ามเนื้อหาในหน้าดังกล่าว แนะนำให้สร้างหน้านั้นใหม่เป็นข้อความจริง แทนการแปะภาพสแกนหรือภาพหน้าจอ",
             )
         )
 
@@ -504,7 +599,7 @@ def _build_ats_audit(
             )
         )
 
-    if not artifacts.is_scanned_pdf and (not contact.email or not contact.phone):
+    if has_content and (not contact.email or not contact.phone):
         missing_fields = [
             name
             for name, value in (("อีเมล", contact.email), ("เบอร์โทรศัพท์", contact.phone))
@@ -553,7 +648,7 @@ def _build_ats_audit(
             )
         )
 
-    if not artifacts.is_scanned_pdf and missing_sections:
+    if has_content and missing_sections:
         penalty = min(20, len(missing_sections) * 10)
         score -= penalty
         issues.append(
@@ -576,7 +671,7 @@ def _build_ats_audit(
             )
         )
 
-    if not artifacts.is_scanned_pdf and word_count < 120:
+    if has_content and word_count < 120:
         score -= 10
         issues.append(
             AtsIssue(
@@ -612,5 +707,6 @@ def _build_ats_audit(
         has_images=artifacts.has_images,
         has_header_footer_contact=has_header_footer_contact,
         has_broken_encoding=artifacts.has_broken_encoding,
+        ocr_applied=ocr_applied,
         issues=issues,
     )
