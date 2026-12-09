@@ -84,11 +84,11 @@ export function ResumeScanner() {
               setDragging(false);
               pickFile(e.dataTransfer.files[0]);
             }}
-            className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border-[1.5px] border-dashed px-4 py-[26px] text-center transition-colors focus-within:ring-2 focus-within:ring-accent/30 ${
+            className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border-[1.5px] border-dashed px-4 py-6.5 text-center transition-colors focus-within:ring-2 focus-within:ring-accent/30 ${
               dragging ? "border-accent bg-accent-soft" : "border-[#B9C3E6] bg-[#F7F9FF]"
             }`}
           >
-            <Upload className="size-[30px] text-accent" strokeWidth={1.8} aria-hidden />
+            <Upload className="size-7.5 text-accent" strokeWidth={1.8} aria-hidden />
             <span className="text-[15px] font-semibold">ลากไฟล์มาวาง หรือคลิกเพื่อเลือก</span>
             <span className="text-[13px] text-muted">PDF, DOCX หรือรูปภาพ · ไม่เกิน 10 MB</span>
             <input
@@ -122,7 +122,7 @@ export function ResumeScanner() {
                 aria-label="ลบไฟล์"
                 className="flex size-11 cursor-pointer items-center justify-center rounded-lg hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <X className="size-[18px] text-muted" aria-hidden />
+                <X className="size-4.5 text-muted" aria-hidden />
               </button>
             </div>
           )}
@@ -133,7 +133,7 @@ export function ResumeScanner() {
           type="button"
           onClick={scan}
           disabled={scanning}
-          className="flex h-[52px] cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-accent text-base font-semibold text-white transition-colors hover:bg-accent-dark disabled:cursor-wait disabled:opacity-80"
+          className="flex h-13 cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-accent text-base font-semibold text-white transition-colors hover:bg-accent-dark disabled:cursor-wait disabled:opacity-80"
         >
           <ScanLine className="size-5" aria-hidden />
           {scanning ? "กำลังสแกน…" : "สแกนเรซูเม่"}
@@ -161,7 +161,7 @@ export function ResumeScanner() {
               aria-valuenow={stage.progress}
               aria-valuemin={0}
               aria-valuemax={100}
-              className="h-2 w-full max-w-[360px] overflow-hidden rounded-full bg-track"
+              className="h-2 w-full max-w-90 overflow-hidden rounded-full bg-track"
             >
               <div
                 className="h-full rounded-full bg-accent transition-[width] duration-500"

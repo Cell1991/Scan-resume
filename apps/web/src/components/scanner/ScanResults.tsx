@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { ScanReport, TipLevel } from "@/types/scan";
 
 // Soft-skill names the API returns (apps/api ats_scorer SOFT_SKILL_ALIASES);
@@ -95,7 +95,7 @@ export function ScanResults({ report }: { report: ScanReport }) {
     <div className="flex flex-col gap-4">
       {/* score */}
       <div className="flex flex-wrap items-center gap-7 rounded-[14px] border border-line bg-white p-6">
-        <div className="relative size-[132px] shrink-0">
+        <div className="relative size-33 shrink-0">
           <svg
             width="132"
             height="132"
@@ -156,7 +156,7 @@ export function ScanResults({ report }: { report: ScanReport }) {
             {info.map((row) => (
               <div key={row.label} className="contents">
                 <dt className="text-muted">{row.label}</dt>
-                <dd className="font-medium break-words">{row.value}</dd>
+                <dd className="font-medium wrap-break-word">{row.value}</dd>
               </div>
             ))}
           </dl>
@@ -205,9 +205,10 @@ export function ScanResults({ report }: { report: ScanReport }) {
                     {g.missing.map((s) => (
                       <span
                         key={s}
-                        className="rounded-lg border border-dashed border-warn-line bg-warn-bg px-2.5 py-1.5 text-[13px] font-medium text-warn"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-warn-line bg-warn-bg px-2.5 py-1.5 text-[13px] font-medium text-warn"
                       >
-                        + {s}
+                        <X className="size-3" strokeWidth={3} aria-hidden />
+                        {s}
                       </span>
                     ))}
                   </div>
@@ -230,7 +231,7 @@ export function ScanResults({ report }: { report: ScanReport }) {
         {tips.map((t, i) => (
           <div key={i} className="flex gap-3.5 border-t border-line-soft py-3">
             <span
-              className={`h-fit shrink-0 rounded-md px-2 py-[3px] text-[11px] font-bold ${TIP_STYLE[t.level].cls}`}
+              className={`h-fit shrink-0 rounded-md px-2 py-0.75 text-[11px] font-bold ${TIP_STYLE[t.level].cls}`}
             >
               {TIP_STYLE[t.level].label}
             </span>
@@ -246,14 +247,14 @@ export function ScanResults({ report }: { report: ScanReport }) {
         <button
           type="button"
           onClick={() => window.print()}
-          className="h-11 cursor-pointer rounded-[10px] border border-field bg-white px-[18px] text-sm font-medium hover:bg-page"
+          className="h-11 cursor-pointer rounded-[10px] border border-field bg-white px-4.5 text-sm font-medium hover:bg-page"
         >
           ดาวน์โหลดรายงาน PDF
         </button>
         <button
           type="button"
           onClick={() => {}}
-          className="h-11 cursor-pointer rounded-[10px] bg-ink px-[18px] text-sm font-semibold text-white hover:bg-ink-2"
+          className="h-11 cursor-pointer rounded-[10px] bg-ink px-4.5 text-sm font-semibold text-white hover:bg-ink-2"
         >
           บันทึกผู้สมัคร
         </button>

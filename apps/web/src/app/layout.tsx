@@ -12,7 +12,7 @@ const plexThai = IBM_Plex_Sans_Thai({
 export const metadata: Metadata = {
   title: "สแกนเรซูเม่ | Resume Scanner",
   description:
-    "อัปโหลดเรซูเม่ แล้วเทียบกับตำแหน่งงาน ระบบจะดึงข้อมูล ให้คะแนน และแนะนำจุดที่ควรแก้",
+    "อัปโหลดเรซูเม่ ระบบจะตรวจตามเกณฑ์ที่ตั้งไว้ ดึงข้อมูล ให้คะแนน และแนะนำจุดที่ควรแก้",
 };
 
 export default function RootLayout({

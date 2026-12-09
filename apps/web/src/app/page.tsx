@@ -5,10 +5,10 @@ export default function HomePage() {
   return (
     <>
       <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-4 px-8 py-3.5">
+        <div className="mx-auto flex max-w-310 flex-wrap items-center justify-between gap-4 px-8 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-[34px] items-center justify-center rounded-[9px] bg-ink">
-              <ScanLine className="size-[18px] text-white" aria-hidden />
+            <div className="flex size-8.5 items-center justify-center rounded-[9px] bg-ink">
+              <ScanLine className="size-4.5 text-white" aria-hidden />
             </div>
             <span className="text-[17px] font-bold">Resume Scanner</span>
           </div>
@@ -30,7 +30,7 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main className="mx-auto box-border max-w-[1240px] px-8 pt-8 pb-14">
+      <main className="mx-auto box-border max-w-310 px-8 pt-8 pb-14">
         <div className="mb-6">
           <h1 className="mb-1.5 text-[30px] leading-[1.3] font-bold">
             สแกนเรซูเม่
