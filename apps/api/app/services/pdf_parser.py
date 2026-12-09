@@ -25,6 +25,7 @@ from app.services.section_parser import (
     estimate_word_count,
     extract_bullets,
     extract_contact_info,
+    is_plausible_name,
     normalize_text,
     segment_sections,
 )
@@ -42,6 +43,7 @@ class _ExtractionArtifacts:
     body_text: str
     header_footer_text: str
     page_count: int
+    candidate_name_hint: str | None = None
     has_multi_column: bool = False
     has_tables: bool = False
     has_images: bool = False
@@ -74,7 +76,10 @@ def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
     normalized_body = normalize_text(artifacts.body_text)
     normalized_hf = normalize_text(artifacts.header_footer_text)
 
-    contact_full = extract_contact_info(normalized_raw)
+    contact_full = extract_contact_info(
+        normalized_raw,
+        name_hint=artifacts.candidate_name_hint,
+    )
     contact_body = extract_contact_info(normalized_body)
     contact_hf = extract_contact_info(normalized_hf)
 
@@ -242,6 +247,66 @@ def _has_broken_encoding(text: str) -> bool:
     return replacement_count >= 3 or (pua_count / max(len(text), 1)) > 0.02
 
 
+def _extract_pdf_name_hint(page: fitz.Page) -> str | None:
+    """Find the largest-font plausible person name in the upper 38% of page 1,
+    joining stacked surname / nickname lines immediately below it.
+    """
+    try:
+        page_dict = page.get_text("dict")
+    except Exception:
+        return None
+
+    max_y = page.rect.height * 0.38
+    lines_info: list[tuple[float, float, float, float, float, str]] = []
+
+    for block in page_dict.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            bbox = line.get("bbox", (0, 0, 0, 0))
+            if bbox[1] > max_y:
+                continue
+            spans = line.get("spans", [])
+            if not spans:
+                continue
+            line_text = "".join(s.get("text", "") for s in spans).strip()
+            max_size = max((float(s.get("size", 0)) for s in spans), default=0.0)
+            if max_size >= 11.0 and line_text:
+                lines_info.append(
+                    (max_size, float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]), line_text)
+                )
+
+    plausible = [item for item in lines_info if is_plausible_name(item[5])]
+    if not plausible:
+        return None
+
+    # Pick largest font size, preferring higher up on the page
+    plausible.sort(key=lambda item: (item[0], -item[2]), reverse=True)
+    best_size, best_x0, _, best_x1, best_y1, first_line = plausible[0]
+    best_cx = (best_x0 + best_x1) / 2.0
+
+    # Check up to 2 stacked continuation lines right below (surname / nickname)
+    name_parts = [first_line]
+    cur_y1 = best_y1
+    below_candidates = sorted(
+        (item for item in plausible if item[2] >= cur_y1 - 2.0 and item[5] != first_line),
+        key=lambda item: item[2],
+    )
+    for size, x0, y0, x1, y1, text in below_candidates:
+        if len(name_parts) >= 3:
+            break
+        vertical_gap = y0 - cur_y1
+        cx = (x0 + x1) / 2.0
+        aligned = abs(x0 - best_x0) <= 60.0 or abs(cx - best_cx) <= 60.0
+        if 0 <= vertical_gap <= best_size * 1.8 and size >= best_size * 0.68 and aligned:
+            combined = " ".join([*name_parts, text])
+            if is_plausible_name(combined):
+                name_parts.append(text)
+                cur_y1 = y1
+
+    return " ".join(name_parts)
+
+
 def _extract_pdf(content: bytes) -> _ExtractionArtifacts:
     doc = fitz.open(stream=content, filetype="pdf")
     try:
@@ -254,6 +319,7 @@ def _extract_pdf(content: bytes) -> _ExtractionArtifacts:
         has_tables = False
         has_images = False
         font_names: set[str] = set()
+        candidate_name_hint = _extract_pdf_name_hint(doc[0]) if page_count > 0 else None
 
         for page in doc:
             rect = page.rect
@@ -318,6 +384,7 @@ def _extract_pdf(content: bytes) -> _ExtractionArtifacts:
             body_text=body_text,
             header_footer_text=hf_text,
             page_count=page_count,
+            candidate_name_hint=candidate_name_hint,
             has_multi_column=has_multi_column,
             has_tables=has_tables,
             has_images=has_images,
@@ -410,8 +477,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="SCANNED_PDF",
                 severity="critical",
-                message="ไม่พบข้อความที่เลือกได้ในไฟล์ (คาดว่าเป็น PDF แบบสแกนหรือรูปภาพ)",
-                recommendation="ส่งออกเรซูเม่จาก Word, Google Docs หรือ LaTeX โดยตรง เพื่อให้ระบบ ATS อ่านข้อความได้",
+                message="ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (คาดว่าเกิดจากการสแกนหรือบันทึกเป็นไฟล์ภาพ)",
+                recommendation="ระบบคัดกรองอัตโนมัติ (ATS) จะมองไม่เห็นข้อมูลทั้งหมดในไฟล์ แนะนำให้ส่งออกเป็น PDF จาก Word, Google Docs หรือ LaTeX โดยตรง (ทดสอบเบื้องต้นโดยลองลากเมาส์คลุมข้อความในไฟล์ ถ้าคลุมได้แสดงว่าใช้งานได้)",
             )
         )
 
@@ -421,8 +488,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="BROKEN_ENCODING",
                 severity="critical",
-                message="พบอักขระหรือรหัสฟอนต์ผิดเพี้ยน (ToUnicode CMap ไม่สมบูรณ์)",
-                recommendation="เปลี่ยนไปใช้ฟอนต์มาตรฐาน (เช่น Sarabun, TH Sarabun New, Arial, Calibri) แล้วส่งออก PDF ใหม่",
+                message="พบรหัสฟอนต์ผิดเพี้ยนบางส่วน ทำให้ข้อความภาษาไทยหรือสัญลักษณ์อ่านเป็นภาษาต่างดาวเมื่อระบบดึงข้อมูล",
+                recommendation="หลีกเลี่ยงการส่งออกจากโปรแกรมกราฟิกที่ฝังฟอนต์ไม่สมบูรณ์ แนะนำให้เปลี่ยนไปใช้ฟอนต์มาตรฐาน เช่น Sarabun, TH Sarabun New, Arial หรือ Calibri แล้วบันทึกเป็น PDF ใหม่อีกครั้ง",
             )
         )
 
@@ -432,8 +499,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="CONTACT_IN_HEADER_FOOTER",
                 severity="critical",
-                message="พบอีเมลหรือเบอร์โทรเฉพาะในส่วนหัว/ท้ายกระดาษ (Header/Footer)",
-                recommendation="ย้ายข้อมูลติดต่อมาไว้ในเนื้อหาหลักด้านบนสุดของหน้าแรก เพราะระบบ ATS จำนวนมากข้ามส่วน Header/Footer",
+                message="พบอีเมลหรือเบอร์โทรศัพท์ถูกวางไว้เฉพาะในส่วนหัวกระดาษ (Header) หรือท้ายกระดาษ (Footer)",
+                recommendation="ระบบ ATS หลายตัวจะข้ามส่วน Header/Footer ทำให้ HR ติดต่อกลับไม่ได้ แนะนำให้ย้ายชื่อ อีเมล และเบอร์โทรมาวางในเนื้อหาหลักด้านบนสุดของหน้าแรกแทน",
             )
         )
 
@@ -448,8 +515,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="MISSING_CONTACT_INFO",
                 severity="warning",
-                message=f"ไม่พบข้อมูลติดต่อ ({', '.join(missing_fields)}) ในเนื้อหาเรซูเม่",
-                recommendation="ระบุอีเมลและเบอร์โทรศัพท์เป็นข้อความปกติที่ด้านบนสุดของหน้าแรก (หลีกเลี่ยงการใส่ในรูปไอคอน)",
+                message=f"ระบบตรวจไม่พบข้อมูลติดต่อพื้นฐาน ({', '.join(missing_fields)}) จากข้อความในเรซูเม่",
+                recommendation="ควรระบุอีเมลและเบอร์โทรศัพท์เป็นข้อความปกติไว้ด้านบนสุดของหน้าแรก และหลีกเลี่ยงการใส่ข้อมูลติดต่อเป็นรูปภาพหรือไอคอนเพียงอย่างเดียว",
             )
         )
 
@@ -459,8 +526,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="MULTI_COLUMN_LAYOUT",
                 severity="warning",
-                message="ตรวจพบการจัดหน้าแบบหลายคอลัมน์ ซึ่งอาจทำให้ลำดับการอ่านของ ATS สลับกัน",
-                recommendation="แนะนำให้ใช้การจัดหน้าแบบคอลัมน์เดียว (Single-column) เพื่อความแม่นยำสูงสุดในการสแกน",
+                message="เรซูเม่จัดหน้าแบบแบ่งหลายคอลัมน์ (เช่น มีแถบด้านข้าง)",
+                recommendation="ระบบ ATS รุ่นเก่ามักอ่านข้อความจากซ้ายไปขวาตลอดแนว ทำให้เนื้อหาคอลัมน์ซ้ายและขวาปนกันจนจับใจความไม่ได้ หากต้องการยื่นผ่านเว็บรับสมัครงานขนาดใหญ่ แนะนำให้ปรับเป็นคอลัมน์เดียว (Single-column) เพื่อความแม่นยำสูงสุด",
             )
         )
 
@@ -470,8 +537,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="TABLES_DETECTED",
                 severity="warning",
-                message="ตรวจพบการใช้ตาราง (Tables) ในโครงสร้างเอกสาร",
-                recommendation="เปลี่ยนโครงสร้างตารางเป็นย่อหน้าปกติหรือรายการ Bullet เพื่อไม่ให้ตัวแกะ ATS อ่านข้อความสลับช่อง",
+                message="ตรวจพบการใช้ตาราง (Table) เพื่อจัดวางตำแหน่งข้อความในเอกสาร",
+                recommendation="ตัวดึงข้อมูลของระบบ ATS บางระบบจะอ่านข้อความในตารางสลับช่องหรือข้ามข้อมูลสำคัญ แนะนำให้เปลี่ยนมาใช้ย่อหน้าปกติ การตั้ง Tab หรือรายการแบบ Bullet แทน",
             )
         )
 
@@ -481,8 +548,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="IMAGES_DETECTED",
                 severity="info",
-                message="ตรวจพบรูปภาพหรือกราฟิกแทรกในเอกสาร",
-                recommendation="ตรวจสอบให้แน่ใจว่าไม่ได้ซ่อนข้อมูลสำคัญ (เช่น ทักษะหรือข้อมูลติดต่อ) ไว้ในรูปภาพหรือแถบกราฟ",
+                message="ตรวจพบรูปภาพ ไอคอน หรือกราฟิกแทรกอยู่ในเอกสาร",
+                recommendation="หากเป็นรูปถ่ายโปรไฟล์สามารถใส่ได้ตามปกติในไทย แต่ควรตรวจสอบให้แน่ใจว่าไม่ได้ซ่อนข้อมูลสำคัญ (เช่น ระดับทักษะที่เป็นแถบดาว/กราฟแท่ง หรือเบอร์โทรที่เป็นรูปไอคอน) ไว้ในรูปภาพ เพราะระบบ ATS จะอ่านค่าเหล่านั้นไม่ออก",
             )
         )
 
@@ -493,8 +560,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="MISSING_STANDARD_SECTIONS",
                 severity="warning",
-                message=f"ไม่พบหัวข้อมาตรฐานที่ระบบ ATS มองหา: {', '.join(missing_sections)}",
-                recommendation="ใช้ชื่อหัวข้อมาตรฐาน เช่น Experience, Education, Skills หรือ ประสบการณ์ทำงาน, การศึกษา, ทักษะ",
+                message=f"ไม่พบหัวข้อหลักมาตรฐานที่ระบบ ATS ใช้จำแนกประวัติ: {', '.join(missing_sections)}",
+                recommendation="ควรตั้งชื่อหัวข้อให้ชัดเจนและเป็นมาตรฐาน เช่น Experience / ประสบการณ์ทำงาน, Education / การศึกษา และ Skills / ทักษะ เพื่อไม่ให้ระบบจัดหมวดหมู่ประวัติผิดพลาด",
             )
         )
 
@@ -504,8 +571,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="EXCESSIVE_PAGE_COUNT",
                 severity="warning",
-                message=f"เรซูเม่มีความยาว {artifacts.page_count} หน้า",
-                recommendation="ควรกระชับเนื้อหาให้อยู่ใน 1 หน้า (สำหรับผู้เริ่มต้น) หรือไม่เกิน 2 หน้า",
+                message=f"เอกสารมีความยาว {artifacts.page_count} หน้า ซึ่งค่อนข้างยาวสำหรับการคัดกรองรอบแรก",
+                recommendation="โดยทั่วไป HR ใช้เวลาสแกนรอบแรกไม่เกิน 10 วินาที แนะนำให้คัดเฉพาะประสบการณ์และผลงานที่ตรงกับตำแหน่งที่สมัคร ให้กระชับอยู่ใน 1–2 หน้า",
             )
         )
 
@@ -515,8 +582,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="LOW_WORD_COUNT",
                 severity="warning",
-                message=f"เรซูเม่มีเนื้อหาค่อนข้างน้อย (~{word_count} คำ) อาจมีคีย์เวิร์ดไม่พอสำหรับระบบคัดกรอง",
-                recommendation="เพิ่มรายละเอียดผลงาน ทักษะที่ใช้ และตัวเลขวัดผลในแต่ละประสบการณ์ทำงาน",
+                message=f"เนื้อหาในเรซูเม่ค่อนข้างสั้น (~{word_count} คำ) อาจมีคีย์เวิร์ดไม่เพียงพอต่อการคัดกรอง",
+                recommendation="ลองขยายความในส่วนประสบการณ์หรือโปรเจกต์ โดยระบุเครื่องมือที่ใช้ บทบาทหน้าที่ และผลลัพธ์ที่ทำได้จริงให้ชัดเจนขึ้น",
             )
         )
     elif word_count > 1200:
@@ -525,8 +592,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="HIGH_WORD_COUNT",
                 severity="info",
-                message=f"เรซูเม่มีเนื้อหาค่อนข้างหนาแน่น (~{word_count} คำ)",
-                recommendation="สรุปแต่ละหัวข้อย่อยให้กระชับ 1–2 บรรทัดโดยเน้นผลลัพธ์ที่วัดได้",
+                message=f"เนื้อหาในเรซูเม่ค่อนข้างหนาแน่น (~{word_count} คำ)",
+                recommendation="แนะนำให้ตัดรายละเอียดที่ซ้ำซ้อนหรือเก่าเกินไปออก และสรุปแต่ละข้อย่อยให้เหลือ 1–2 บรรทัดโดยเน้นผลลัพธ์หลัก",
             )
         )
 

@@ -29,17 +29,17 @@ from app.services.section_parser import extract_bullets, segment_sections
 router = APIRouter()
 
 ISSUE_TITLES_TH: dict[str, str] = {
-    "SCANNED_PDF": "ไฟล์เป็นรูปภาพสแกน (ATS อ่านไม่ได้)",
-    "BROKEN_ENCODING": "พบรหัสฟอนต์ผิดเพี้ยน",
+    "SCANNED_PDF": "ไฟล์เป็นรูปภาพ (ATS อ่านข้อความไม่ได้)",
+    "BROKEN_ENCODING": "พบรหัสฟอนต์ผิดเพี้ยนในเอกสาร",
     "CONTACT_IN_HEADER_FOOTER": "ข้อมูลติดต่ออยู่ใน Header/Footer",
-    "MISSING_CONTACT_INFO": "ข้อมูลติดต่อไม่ครบถ้วน",
-    "MULTI_COLUMN_LAYOUT": "จัดหน้าแบบหลายคอลัมน์",
-    "TABLES_DETECTED": "พบการใช้ตารางในเรซูเม่",
-    "IMAGES_DETECTED": "พบรูปภาพหรือกราฟิกในเอกสาร",
-    "MISSING_STANDARD_SECTIONS": "ขาดหัวข้อมาตรฐานของเรซูเม่",
-    "EXCESSIVE_PAGE_COUNT": "จำนวนหน้าเกินเกณฑ์แนะนำ",
-    "LOW_WORD_COUNT": "เนื้อหาสั้นเกินไป",
-    "HIGH_WORD_COUNT": "เนื้อหายาวเกินไป",
+    "MISSING_CONTACT_INFO": "ข้อมูลติดต่อพื้นฐานไม่ครบถ้วน",
+    "MULTI_COLUMN_LAYOUT": "การจัดหน้าแบบหลายคอลัมน์อาจทำให้อ่านสลับลำดับ",
+    "TABLES_DETECTED": "พบการใช้ตารางในการจัดวางเลย์เอาต์",
+    "IMAGES_DETECTED": "พบรูปภาพหรือกราฟิกในเรซูเม่",
+    "MISSING_STANDARD_SECTIONS": "ยังขาดหัวข้อมาตรฐานของเรซูเม่",
+    "EXCESSIVE_PAGE_COUNT": "ความยาวเอกสารเกิน 2 หน้า",
+    "LOW_WORD_COUNT": "เนื้อหาสั้นกว่าเกณฑ์แนะนำ",
+    "HIGH_WORD_COUNT": "เนื้อหายาวและหนาแน่นเกินไป",
 }
 
 SEVERITY_TO_TIP_LEVEL: dict[str, TipLevel] = {
@@ -227,12 +227,38 @@ async def scan_resume(
         ScanTip(
             level=SEVERITY_TO_TIP_LEVEL[issue.severity],
             title=ISSUE_TITLES_TH.get(issue.code, issue.code),
-            body=f"{issue.message} — {issue.recommendation}",
+            body=f"{issue.message} {issue.recommendation}",
         )
         for issue in parsed.ats_check.issues
     ]
 
-    if missing:
+    if hard_skills and hard_skills.missing:
+        missing_hard = hard_skills.missing
+        tips.append(
+            ScanTip(
+                level="fix",
+                title=f"เสริมทักษะเทคนิค (Hard Skill) ที่ยังขาด {len(missing_hard)} รายการ",
+                body=(
+                    f"ตำแหน่งงานนี้มองหาทักษะ {', '.join(missing_hard[:8])} ซึ่งยังไม่พบในเรซูเม่ "
+                    "หากคุณเคยใช้งานหรือทำโปรเจกต์ด้วยเครื่องมือเหล่านี้ แนะนำให้ใส่ชื่อคำเหล่านี้ตรงๆ ทั้งในหมวด Skills และในคำอธิบายโปรเจกต์"
+                ),
+            )
+        )
+
+    if soft_skills and soft_skills.missing:
+        missing_soft = soft_skills.missing
+        tips.append(
+            ScanTip(
+                level="suggest",
+                title=f"สะท้อนทักษะการทำงาน (Soft Skill) เพิ่มอีก {len(missing_soft)} ด้าน",
+                body=(
+                    f"ยังไม่พบคีย์เวิร์ดหรือบริบทของ {', '.join(missing_soft[:6])} "
+                    "แทนที่จะเขียนลอยๆ เป็นคำศัพท์ แนะนำให้สอดแทรกไว้ในผลงาน เช่น \"ทำงานร่วมกับทีม Design และ Backend แบบ Agile\" หรือ \"แก้ปัญหาคอขวดของระบบ...\""
+                ),
+            )
+        )
+
+    if not hard_skills and not soft_skills and missing:
         tips.append(
             ScanTip(
                 level="fix",
@@ -245,7 +271,7 @@ async def scan_resume(
         tips.append(
             ScanTip(
                 level="suggest",
-                title="เพิ่มตัวเลขวัดผลลัพธ์ (Google XYZ)",
+                title="เติมตัวเลขวัดผลลัพธ์ให้โดดเด่น (สูตร Google XYZ)",
                 body=q_tip,
             )
         )
@@ -255,7 +281,7 @@ async def scan_resume(
         tips.append(
             ScanTip(
                 level="suggest",
-                title="เปลี่ยนคำกริยาให้ทรงพลังขึ้น",
+                title="ปรับคำกริยาเริ่มต้นประโยคให้ดูเป็นมืออาชีพขึ้น",
                 body=f"พบประโยค \"{first_weak.original}\" — {first_weak.suggestion}",
             )
         )

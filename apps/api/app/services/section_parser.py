@@ -60,9 +60,13 @@ SECTION_SYNONYMS: dict[str, tuple[str, ...]] = {
         "experience",
         "work experience",
         "professional experience",
+        "technical experience",
         "employment history",
         "work history",
+        "career history",
         "relevant experience",
+        "experience & projects",
+        "projects & experience",
         "internship",
         "internships",
         "ประสบการณ์ทำงาน",
@@ -155,37 +159,103 @@ def normalize_text(text: str) -> str:
     return "\n".join(cleaned_lines).strip()
 
 
-def extract_candidate_name(text: str) -> str | None:
-    """Heuristically extract the candidate's name from the top header lines."""
-    for raw_line in text.split("\n")[:8]:
+DEGREE_OR_ORG_RE = re.compile(
+    r"\b(?:b\.?sc|b\.?eng|b\.?a|m\.?sc|m\.?eng|m\.?b\.?a|ph\.?d|bachelor|master|university|college|institute|school|gpa)\b",
+    re.IGNORECASE,
+)
+
+JOB_TITLE_RE = re.compile(
+    r"\b(?:developer|engineer|designer|manager|architect|analyst|consultant|intern|specialist|lead|director|coordinator|administrator|programmer|scientist|officer|executive|full[\s-]?stack|front[\s-]?end|back[\s-]?end|devops|qa|tester)\b",
+    re.IGNORECASE,
+)
+
+
+def _email_name_tokens(email: str | None) -> set[str]:
+    """Extract meaningful alphabetic tokens (>=3 chars) from an email's local part."""
+    if not email or "@" not in email:
+        return set()
+    local = email.split("@", 1)[0].lower()
+    return {tok for tok in re.split(r"[._+\-\d]+", local) if len(tok) >= 3}
+
+
+def _name_matches_email(candidate: str, email_tokens: set[str]) -> bool:
+    if not email_tokens:
+        return False
+    cand_tokens = {
+        tok for tok in re.split(r"[\s._+\-]+", candidate.lower()) if len(tok) >= 3
+    }
+    return any(
+        ct in et or et in ct
+        for ct in cand_tokens
+        for et in email_tokens
+    )
+
+
+def is_plausible_name(candidate: str) -> bool:
+    """Check whether a string looks like a person's name rather than a heading, job title, degree, or URL."""
+    cleaned = re.sub(r"\s+", " ", candidate).strip(" :|•●-")
+    if not cleaned or len(cleaned) < 2 or len(cleaned) > 60:
+        return False
+    if cleaned.rstrip(":").lower() in NON_NAME_LINES:
+        return False
+    if _match_heading(cleaned) is not None:
+        return False
+    if (
+        "@" in cleaned
+        or "http" in cleaned.lower()
+        or "linkedin.com" in cleaned.lower()
+        or "github.com" in cleaned.lower()
+    ):
+        return False
+    if sum(1 for ch in cleaned if ch.isdigit()) >= 4:
+        return False
+    if DEGREE_OR_ORG_RE.search(cleaned):
+        return False
+    if JOB_TITLE_RE.search(cleaned):
+        return False
+    words = cleaned.split()
+    return 1 <= len(words) <= 6
+
+
+def extract_candidate_name(
+    text: str,
+    name_hint: str | None = None,
+    email: str | None = None,
+) -> str | None:
+    """Extract candidate name using PDF font hint + job-title exclusion + email cross-check."""
+    email_tokens = _email_name_tokens(email)
+
+    # Layer 2: Check top lines for an explicit match with the email local-part first
+    if email_tokens:
+        for raw_line in text.split("\n")[:25]:
+            candidate = re.split(r"\s*[|•●]\s*", raw_line.strip())[0].strip()
+            if is_plausible_name(candidate) and _name_matches_email(candidate, email_tokens):
+                return candidate
+
+    # Layer 1: Prefer largest-font plausible header hint from PDF page 1
+    if name_hint and is_plausible_name(name_hint):
+        return re.sub(r"\s+", " ", name_hint).strip(" :|•●-")
+
+    # Fallback: top header lines before any standard section heading
+    for raw_line in text.split("\n")[:10]:
         line = raw_line.strip()
         if not line:
             continue
-        if _match_heading(line) is not None or line.rstrip(":").strip().lower() in NON_NAME_LINES:
+        if line.rstrip(":").strip().lower() in NON_NAME_LINES:
             continue
-        if (
-            "@" in line
-            or "http" in line.lower()
-            or "linkedin.com" in line.lower()
-            or "github.com" in line.lower()
-        ):
-            continue
-        digits = sum(1 for ch in line if ch.isdigit())
-        if digits >= 4:
-            continue
-        # Strip trailing pipe/bullet metadata if name + title share first line
+        if _match_heading(line) is not None:
+            break
         candidate = re.split(r"\s*[|•●]\s*", line)[0].strip()
-        words = candidate.split()
-        if 2 <= len(candidate) <= 60 and 1 <= len(words) <= 5:
+        if is_plausible_name(candidate):
             return candidate
     return None
 
 
-def extract_contact_info(text: str) -> ContactInfo:
+def extract_contact_info(text: str, name_hint: str | None = None) -> ContactInfo:
     """Extract candidate name, email, phone, LinkedIn, GitHub, and portfolio URLs."""
-    candidate_name = extract_candidate_name(text)
     email_match = EMAIL_RE.search(text)
     email = email_match.group(0) if email_match else None
+    candidate_name = extract_candidate_name(text, name_hint=name_hint, email=email)
 
     phone: str | None = None
     for match in PHONE_CANDIDATE_RE.finditer(text):

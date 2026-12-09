@@ -40,6 +40,17 @@ def test_candidate_name_skips_contact_information_heading() -> None:
     assert contact.candidate_name == "Kittipong Dev"
 
 
+def test_layer2_rejects_job_title_and_matches_email_token() -> None:
+    text = """
+    CONTACT INFORMATION
+    somchai.jaidee@gmail.com
+    Frontend Developer
+    Somchai Jaidee
+    """
+    contact = extract_contact_info(text, name_hint="Frontend Developer")
+    assert contact.candidate_name == "Somchai Jaidee"
+
+
 def test_bilingual_thai_and_english_section_segmentation() -> None:
     raw = normalize_text(
         """

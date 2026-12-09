@@ -291,3 +291,50 @@ def test_api_scan_accepts_png_image_and_flags_ats_unfriendly() -> None:
     body = resp.json()
     assert body["atsPassed"] is False
     assert any(tip["level"] == "important" for tip in body["tips"])
+
+
+def test_two_column_sidebar_extracts_right_column_large_font_name() -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    # Left sidebar with CONTACT INFORMATION + EDUCATION before name
+    page.insert_textbox(
+        fitz.Rect(35, 80, 200, 450),
+        (
+            "CONTACT INFORMATION\n"
+            "celleb1991@gmail.com\n"
+            "+66 61 349 2857\n\n"
+            "EDUCATION\n"
+            "B.Sc. Computer Science, Naresuan University\n"
+            "2019 - 2023"
+        ),
+        fontsize=9.5,
+    )
+    # Right main column with large candidate name at top
+    page.insert_textbox(
+        fitz.Rect(230, 80, 560, 450),
+        "Chaiwat Boonmee\n",
+        fontsize=20,
+    )
+    page.insert_textbox(
+        fitz.Rect(230, 130, 560, 450),
+        "Frontend Developer\nExperience\n- Built React and TypeScript web applications.",
+        fontsize=10,
+    )
+    parsed = parse_resume_bytes(doc.tobytes(), "sidebar_resume.pdf")
+    doc.close()
+
+    assert parsed.contact.candidate_name == "Chaiwat Boonmee"
+
+
+def test_stacked_two_line_name_and_nickname_joined() -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((230, 85), "THANAPHAT", fontsize=22)
+    page.insert_text((230, 112), "JAIDEE (Chu)", fontsize=18)
+    page.insert_text((230, 145), "Frontend Developer", fontsize=11)
+    page.insert_text((50, 200), "Experience\n- Built React apps.", fontsize=10)
+
+    parsed = parse_resume_bytes(doc.tobytes(), "stacked_name.pdf")
+    doc.close()
+
+    assert parsed.contact.candidate_name == "THANAPHAT JAIDEE (Chu)"

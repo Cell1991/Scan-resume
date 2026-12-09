@@ -294,11 +294,19 @@ def match_explicit_criteria(
 def evaluate_bullet_impact(bullets: list[str], raw_text: str) -> BulletImpactAudit:
     """Score Action Verbs and Google XYZ quantification across resume bullets."""
     if not bullets:
+        # Fallback when PDF export stripped bullet glyphs: check action verbs & metrics in raw_text
         has_metrics = bool(METRIC_RE.search(raw_text))
+        lowered_lines = [ln.strip().lower() for ln in raw_text.splitlines() if len(ln.strip()) >= 15]
+        verb_hits = sum(
+            1
+            for ln in lowered_lines
+            if (re.split(r"[\s,.:;]+", ln)[0] in STRONG_ACTION_VERBS)
+        )
+        base = 40 + (20 if has_metrics else 0) + min(20, verb_hits * 5)
         return BulletImpactAudit(
-            score=55 if has_metrics else 35,
+            score=min(100, base),
             quantified_count=1 if has_metrics else 0,
-            strong_verb_count=0,
+            strong_verb_count=verb_hits,
             weak_phrase_count=0,
         )
 
