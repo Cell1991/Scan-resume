@@ -125,7 +125,7 @@ export function ScanHistoryView() {
             </p>
             <Link
               href="/"
-              className="mt-1 inline-flex h-9 items-center rounded-lg bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-dark"
+              className="mt-2 inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-dark"
             >
               ไปหน้าสแกนเรซูเม่
             </Link>
