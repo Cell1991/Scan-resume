@@ -189,3 +189,83 @@ def test_mask_photos_blanks_photo_but_keeps_text():
     out = np.asarray(ocr._mask_photos(img))
     assert (out[40:240, 40:200] == 255).all()  # photo gone
     assert (out[95:120, 300:360] < 128).any()  # text kept
+
+
+# --- large display text (names) -------------------------------------------------
+
+WIN_FONTS = Path("C:/Windows/Fonts")
+needs_win_fonts = pytest.mark.skipif(
+    not (WIN_FONTS / "arialbd.ttf").exists() or not ocr.is_ocr_available(),
+    reason="needs Windows fonts and tessdata",
+)
+
+
+def _name_header_png(name: str, font_file: str, size: int) -> bytes:
+    img = Image.new("RGB", (1414, 2000), "white")
+    draw = ImageDraw.Draw(img)
+    body = ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 26)
+    draw.text((100, 90), name, font=ImageFont.truetype(str(WIN_FONTS / font_file), size), fill="black")
+    draw.text((100, 90 + size + 30), "087-819-4290 | someone@gmail.com", font=body, fill="black")
+    for i, line in enumerate(["EXPERIENCE", "• Built dashboards with Vue.js", "EDUCATION", "SKILLS", "Vue.js, Docker"]):
+        draw.text((100, 420 + i * 60), line, font=body, fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
+@needs_win_fonts
+@pytest.mark.parametrize(
+    ("name", "font_file", "size"),
+    [
+        ("KITTIPONG WONGSA", "arialbd.ttf", 72),  # was read as "KITTIPONG พอพรรค"
+        ("Kanokwan BOONMA", "verdanab.ttf", 110),  # was "(ล nokwan BOONMA"
+        ("ARISA SRISUK", "impact.ttf", 110),  # heavy strokes: was not read at all
+    ],
+)
+def test_large_english_names_are_read(name, font_file, size):
+    parsed = parse_resume_bytes(_name_header_png(name, font_file, size), "resume.jpg")
+    assert parsed.contact.candidate_name == name
+
+
+@needs_win_fonts
+def test_large_thai_name_split_into_pieces_is_rejoined():
+    parsed = parse_resume_bytes(_name_header_png("พิมพ์ชนก รัตนกุล", "tahoma.ttf", 72), "resume.jpg")
+    assert (parsed.contact.candidate_name or "").replace(" ", "") == "พิมพ์ชนกรัตนกุล"
+
+
+def test_merge_same_row_lines_orders_left_to_right():
+    block = {
+        "bbox": (0, 0, 300, 40),
+        "lines": [
+            {"bbox": (40, 0, 120, 30), "text": "ากรวงศ์สา", "size": 20},
+            {"bbox": (10, 2, 38, 30), "text": "ธน", "size": 20},
+            {"bbox": (10, 40, 200, 50), "text": "next row", "size": 8},
+        ],
+    }
+    ocr._merge_same_row_lines(block)
+    assert [l["text"] for l in block["lines"]] == ["ธนากรวงศ์สา", "next row"]
+
+
+def test_clean_latin_phrase_and_thai_marks_scoring():
+    assert ocr._is_clean_latin_phrase("KITTIPONG WONGSA")
+    assert ocr._is_clean_latin_phrase("Kanokwan Boonma")
+    assert not ocr._is_clean_latin_phrase("UszUnis aowm")
+    assert not ocr._is_clean_latin_phrase("asa")
+    # Thai vowel/tone marks are letters, not junk symbols: no penalty for them
+    assert ocr._text_score("อริสาศรีสุข") == len("อรสศรสข")
+
+
+def test_email_token_allows_ocr_space_after_at():
+    assert ocr._EMAIL_TOKEN_RE.search("9243| ๒สทนด๐ทยชด66@ ทน.ลอ๐.ไท |").group() == "๒สทนด๐ทยชด66@ ทน.ลอ๐.ไท"
+
+
+@needs_win_fonts
+def test_large_name_on_header_only_image():
+    """Only two lines on the page: the large-line pass must still run."""
+    img = Image.new("RGB", (1414, 2000), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text((100, 90), "KITTIPONG WONGSA", font=ImageFont.truetype(str(WIN_FONTS / "arialbd.ttf"), 72), fill="black")
+    draw.text((100, 200), "087-819-4290 | someone@gmail.com", font=ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 26), fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    assert parse_resume_bytes(buf.getvalue(), "r.jpg").contact.candidate_name == "KITTIPONG WONGSA"

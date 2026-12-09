@@ -22,10 +22,11 @@ import os
 from pathlib import Path
 import re
 from typing import Any
+import unicodedata
 
 import fitz  # PyMuPDF
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from app.core.config import get_settings
 
@@ -40,6 +41,10 @@ _MAX_LONG_SIDE_PX = 4500
 _MIN_ZOOM = _IMAGE_DPI / 72
 
 _MAX_LINE_REREADS = 20
+_LARGE_LINE_RATIO = 1.8  # a line this many times taller than the median is display text
+_TARGET_LINE_PX = 64  # row height Tesseract reads most reliably
+_LARGE_REREAD_PX = 120  # Thai marks above/below the line vanish if shrunk further
+_ABSOLUTE_LARGE_LINE_PX = 75  # rendered cap-height box: body text ~30-40 px, headings ~55, names 80+
 _MAX_REGION_REREADS = 10
 
 # Tesseract emits SARA AM as NIKHAHIT + SARA AA, sometimes split across lines.
@@ -52,10 +57,11 @@ _THAI_DIGIT_IN_WORD_RE = re.compile(r"[\u0e01-\u0e4e][\u0e50-\u0e59]|[\u0e50-\u0
 _EMAIL_OR_URL_HINT_RE = re.compile(r"@|www|\.(?:com|net|org|io|dev|ac|co|th)\b|/", re.IGNORECASE)
 _ALNUM_RE = re.compile(r"[0-9A-Za-zก-ฮ]")
 # Round bullet glyphs that Tesseract reads as Thai digits or stray symbols.
-_BULLET_ONLY_RE = re.compile(r"^\s*[๑๐•●©®«°·eo*]\s*$")
-_LEADING_THAI_BULLET_RE = re.compile(r"^\s*[๑๐]\s*(?=[A-Za-z0-9\"“(])")
+_BULLET_ONLY_RE = re.compile(r"^\s*[๑๐•●©®¢«°·eo*]\s*$")
+# Thai numbered lists use "๑." with a period; a bare "๑ " / "๑Built" is a misread bullet.
+_LEADING_THAI_BULLET_RE = re.compile(r"^\s*[๑๐](?:\s+(?=\S)|(?=[A-Za-z0-9\"“(]))")
 # "e Added ..." / "o Built ...": a misread bullet, trusted only inside a bulleted list.
-_LEADING_LATIN_BULLET_RE = re.compile(r"^\s*[eo©®]\s+(?=[A-Z])")
+_LEADING_LATIN_BULLET_RE = re.compile(r"^\s*[eo©®¢]\s+(?=[A-Z])")
 
 
 class OcrUnavailableError(RuntimeError):
@@ -120,9 +126,11 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
     ctx = _OcrContext(img=img, zoom=zoom, origin=(rect.x0, rect.y0), tessdata=tessdata)
 
     blocks = ctx.read(fitz.Rect(rect), language)
+    _reread_large_lines(ctx, blocks, language)
     for extra in _reread_fragmented_rows(ctx, blocks, language):
         _place_block(blocks, extra)
     if "eng" in language.split("+") and language != "eng":
+        _reread_garbled_emails(ctx, blocks)  # first: needs the original character boxes
         _reread_misread_english_lines(ctx, blocks)
     for extra in _read_skipped_regions(ctx, blocks, language):
         _place_block(blocks, extra)
@@ -215,13 +223,35 @@ class _OcrContext:
             oy + px[3] / self.zoom,
         )
 
-    def read(self, area: fitz.Rect, language: str, pad_px: int = 0) -> list[dict[str, Any]]:
-        """OCR the part of the page image under `area`; return blocks in page coordinates."""
+    def read(
+        self,
+        area: fitz.Rect,
+        language: str,
+        pad_px: int = 0,
+        max_line_px: float | None = None,
+        thin: bool = False,
+    ) -> list[dict[str, Any]]:
+        """OCR the part of the page image under `area`; return blocks in page coordinates.
+
+        `max_line_px`: when the area holds one row of very large text, shrink it so
+        the row is at most this tall. Tesseract misreads or drops glyphs much
+        taller than ~60 px ("Kanokwan" -> "(ล"), but reads them fine scaled down.
+        `thin`: lighten very heavy strokes (Impact, Black weights) that Tesseract
+        does not recognise as letters at all.
+        """
         px = self.to_px(tuple(area), pad=pad_px)
         if px[2] - px[0] < 4 or px[3] - px[1] < 4:
             return []
         crop = self.img.crop(px)
         crop_rect = self.to_pts(px)
+        if max_line_px and crop.height > max_line_px:
+            scale = max_line_px / crop.height
+            crop = crop.resize(
+                (max(4, round(crop.width * scale)), max(4, round(crop.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        if thin:
+            crop = crop.filter(ImageFilter.MaxFilter(max(3, int(crop.height / 24) | 1)))
 
         buf = io.BytesIO()
         crop.save(buf, format="PNG")
@@ -230,11 +260,11 @@ class _OcrContext:
             tmp.insert_image(tmp.rect, stream=buf.getvalue())
             textpage = tmp.get_textpage_ocr(
                 language=language,
-                dpi=max(72, round(self.zoom * 72)),
+                dpi=max(72, round(crop.width / crop_rect.width * 72)),
                 full=True,
                 tessdata=self.tessdata,
             )
-            raw = tmp.get_text("dict", textpage=textpage)
+            raw = tmp.get_text("rawdict", textpage=textpage)
 
         dx, dy = crop_rect.x0, crop_rect.y0
         blocks: list[dict[str, Any]] = []
@@ -244,20 +274,66 @@ class _OcrContext:
             lines = []
             for line in b.get("lines", []):
                 spans = line.get("spans", [])
-                text = clean_ocr_text("".join(s.get("text", "") for s in spans)).strip()
+                lx0, ly0, lx1, ly1 = line["bbox"]
+                text = clean_ocr_text(
+                    "".join(ch.get("c", "") for sp in spans for ch in sp.get("chars", []))
+                ).strip()
                 if not text:
                     continue
-                lx0, ly0, lx1, ly1 = line["bbox"]
                 size = max((float(s.get("size", 0)) for s in spans), default=0.0)
                 lines.append({
                     "bbox": (lx0 + dx, ly0 + dy, lx1 + dx, ly1 + dy),
                     "text": text,
                     "size": size or (ly1 - ly0) * 0.8,
+                    "chars": [
+                        (ch.get("c", ""), tuple(ch["bbox"][i] + (dx if i % 2 == 0 else dy) for i in range(4)))
+                        for sp in spans for ch in sp.get("chars", [])
+                    ],
                 })
             if lines:
                 bx0, by0, bx1, by1 = b["bbox"]
                 blocks.append({"bbox": (bx0 + dx, by0 + dy, bx1 + dx, by1 + dy), "lines": lines})
+        for block in blocks:
+            _merge_same_row_lines(block)
         return blocks
+
+
+def _merge_same_row_lines(block: dict[str, Any]) -> None:
+    """Join pieces Tesseract split on one row ("ธน" + "ากรวงศ์สา", "พิมพ์ชนก" + "รัตนกุล")."""
+    rows: list[list[dict[str, Any]]] = []
+    for line in sorted(block["lines"], key=lambda l: l["bbox"][1]):
+        y0, y1 = line["bbox"][1], line["bbox"][3]
+        h = y1 - y0
+        for row in rows:
+            ry0 = min(l["bbox"][1] for l in row)
+            ry1 = max(l["bbox"][3] for l in row)
+            rh = ry1 - ry0
+            overlap = min(y1, ry1) - max(y0, ry0)
+            if overlap > 0.6 * min(h, rh) and 0.5 < h / max(rh, 1e-6) < 2.0:
+                row.append(line)
+                break
+        else:
+            rows.append([line])
+
+    merged: list[dict[str, Any]] = []
+    for row in rows:
+        row.sort(key=lambda l: l["bbox"][0])
+        current = dict(row[0])
+        for line in row[1:]:
+            h = max(current["bbox"][3] - current["bbox"][1], line["bbox"][3] - line["bbox"][1])
+            gap = line["bbox"][0] - current["bbox"][2]
+            if gap > 1.5 * h:  # far apart: separate items on the same row (name ... date)
+                merged.append(current)
+                current = dict(line)
+                continue
+            joiner = " " if gap > 0.25 * h else ""
+            current["text"] = f"{current['text']}{joiner}{line['text']}"
+            current["bbox"] = tuple(fitz.Rect(current["bbox"]) | fitz.Rect(line["bbox"]))
+            current["size"] = max(current["size"], line["size"])
+            current["chars"] = [*current.get("chars", []), *([(" ", None)] if joiner else []), *line.get("chars", [])]
+        merged.append(current)
+    merged.sort(key=lambda l: (round(l["bbox"][1] / 4.0), l["bbox"][0]))
+    block["lines"] = merged
 
 
 def _mask_photos(img: Image.Image, cell: int = 16) -> Image.Image:
@@ -360,6 +436,41 @@ def _looks_like_misread_english(text: str) -> bool:
     return True
 
 
+# OCR sometimes puts a space after "@" ("...66@ ทน.ลอ๐.ไท"): allow one.
+_EMAIL_TOKEN_RE = re.compile(r"\S*@ ?\S+")
+
+
+def _reread_garbled_emails(ctx: _OcrContext, blocks: list[dict[str, Any]]) -> None:
+    """Re-read e-mail tokens holding non-ASCII ("panupongpé66@nu.ac.th") on their own.
+
+    Addresses are ASCII in practice, so an accented or Thai letter inside one is an
+    OCR error. Reading just that token's box in English usually fixes it, where
+    re-reading the whole line (phone | email | github) does not.
+    """
+    for block in blocks:
+        for line in block["lines"]:
+            chars = line.get("chars") or []
+            if len(chars) != len(line["text"]):
+                continue  # text was replaced by a later pass; boxes no longer line up
+            for m in list(_EMAIL_TOKEN_RE.finditer(line["text"])):
+                token = m.group().strip("|,;()")
+                if token.isascii() or ctx.rereads >= _MAX_LINE_REREADS:
+                    continue
+                boxes = [b for _, b in chars[m.start():m.end()] if b]
+                if not boxes:
+                    continue
+                area = fitz.Rect(boxes[0])
+                for b in boxes[1:]:
+                    area |= fitz.Rect(b)
+                ctx.rereads += 1
+                found = ctx.read(area, "eng", pad_px=8)
+                text = " ".join(l["text"] for b in found for l in b["lines"]).strip().strip("|,;()_")
+                fixed = _EMAIL_TOKEN_RE.search(text)
+                if fixed and fixed.group().isascii():
+                    line["text"] = line["text"].replace(token.strip("_"), fixed.group().strip("_"), 1)
+                    line["chars"] = None
+
+
 def _reread_misread_english_lines(ctx: _OcrContext, blocks: list[dict[str, Any]]) -> None:
     for block in blocks:
         for line in block["lines"]:
@@ -374,6 +485,7 @@ def _reread_misread_english_lines(ctx: _OcrContext, blocks: list[dict[str, Any]]
             new_latin = len(_LATIN_RE.findall(text))
             if new_latin >= max(3, old_latin * 0.8):
                 line["text"] = text
+                line["chars"] = None
 
 
 def _reread_fragmented_rows(
@@ -424,12 +536,133 @@ def _reread_fragmented_rows(
         new_lines = [l for b in reread for l in b["lines"]]
         if not new_lines or len(new_lines) >= len(members):
             continue
+        old_text = " ".join(line["text"] for _, line in sorted(members, key=lambda m: m[1]["bbox"][0]))
+        new_text = " ".join(l["text"] for l in new_lines)
+        if _looks_like_misread_english(new_text) or _text_score(new_text) < 0.6 * _text_score(old_text):
+            continue  # junk, or lost most of the text: keep the pieces we had
         for block, line in members:
             if line in block["lines"]:
                 block["lines"].remove(line)
         found.extend(reread)
     blocks[:] = [b for b in blocks if b["lines"]]
     return found
+
+
+_CLEAN_LATIN_RE = re.compile(r"^[A-Za-z][A-Za-z'.&-]*(?: [A-Za-z][A-Za-z'.&-]*)*$")
+# Thai vowel/tone marks are combining characters, which \w does not match: list them.
+_SYMBOL_RE = re.compile(r"[^\w\s\u0e00-\u0e7f.,'@/:()&+|•%-]")
+
+
+def _text_score(text: str) -> float:
+    """Rough readability: recognised characters minus junk symbols and junk Thai."""
+    score = len(_ALNUM_RE.findall(text)) - 3 * len(_SYMBOL_RE.findall(text))
+    if _looks_like_misread_english(text):
+        score -= 15
+    return score
+
+
+def _is_clean_latin_phrase(text: str) -> bool:
+    """'KITTIPONG WONGSA', 'Kanokwan Boonma': letters only, sane casing, vowels present."""
+    if not _CLEAN_LATIN_RE.match(text) or len(_LATIN_RE.findall(text)) < 4:
+        return False
+    for word in text.split():
+        letters = re.sub(r"[^A-Za-z]", "", word)
+        if len(letters) >= 3 and not re.search(r"[AEIOUYaeiouy]", letters):
+            return False
+        if not (letters.isupper() or letters.islower() or letters[0].isupper() and letters[1:].islower()):
+            return False  # "UszUnis"-style casing comes from misread Thai glyphs
+    return True
+
+
+def _band_limit(area: fitz.Rect, ctx: "_OcrContext") -> float | None:
+    """Downscale target for a single row of large text, None for normal-sized areas."""
+    height_px = area.height * ctx.zoom
+    return _TARGET_LINE_PX * 1.6 if height_px > _TARGET_LINE_PX * 2 else None
+
+
+def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language: str) -> None:
+    """Re-read display-size lines (names, banners) scaled down, in both scripts.
+
+    Very large glyphs are often misread: English names come back as Thai
+    ("KITTIPONG WONGSA" -> "พอพรรค") or with the first letters lost. A scaled-down
+    re-read fixes most; an English-only read catches the Thai-for-English case.
+    """
+    heights = sorted(l["bbox"][3] - l["bbox"][1] for b in blocks for l in b["lines"])
+    if not heights:
+        return
+    # Few lines (a header-only image): the median is unreliable, use the smallest.
+    median = heights[len(heights) // 2] if len(heights) >= 3 else heights[0]
+    want_eng = "eng" in language.split("+") and language != "eng"
+
+    for block in blocks:
+        for line in block["lines"]:
+            h = line["bbox"][3] - line["bbox"][1]
+            relatively_large = h >= _LARGE_LINE_RATIO * median and len(heights) >= 2
+            absolutely_large = h * ctx.zoom > _ABSOLUTE_LARGE_LINE_PX
+            if not (relatively_large or absolutely_large) or ctx.rereads >= _MAX_LINE_REREADS:
+                continue
+            ctx.rereads += 1
+            # Re-read the whole row: OCR may have split it ("(ล" + "nokwan BOONMA").
+            area = fitz.Rect(line["bbox"])
+            row_mates = []
+            for other_block in blocks:
+                for other in other_block["lines"]:
+                    if other is line:
+                        continue
+                    oy0, oy1 = other["bbox"][1], other["bbox"][3]
+                    overlap = min(oy1, line["bbox"][3]) - max(oy0, line["bbox"][1])
+                    if overlap > 0.5 * min(h, oy1 - oy0) and (oy1 - oy0) > 0.5 * h:
+                        row_mates.append((other_block, other))
+                        area |= fitz.Rect(other["bbox"])
+            pad = int(h * ctx.zoom * 0.2)
+            limit = _LARGE_REREAD_PX
+
+            def read_as(lang: str, thin: bool = False) -> str:
+                found = ctx.read(area, lang, pad_px=pad, max_line_px=limit, thin=thin)
+                return " ".join(l["text"] for b in found for l in b["lines"]).strip()
+
+            row_mates.sort(key=lambda bo: bo[1]["bbox"][0])
+            pieces = sorted([line, *(o for _, o in row_mates)], key=lambda l: l["bbox"][0])
+            original = " ".join(l["text"] for l in pieces)
+            # Tiny junk beside the line ('a', '7— |') must not make a good line lose.
+            candidates = [line["text"], original, read_as(language)]
+            if max(map(_text_score, candidates)) < 4:
+                candidates.append(read_as(language, thin=True))
+            best = max(candidates, key=_text_score)
+            if want_eng and _THAI_RUN_RE.search(best) and (
+                len(_LATIN_RE.findall(best)) >= 3 or not _is_plausible_thai_display(best)
+            ):
+                english = read_as("eng")
+                # A Thai reading of display text that reads as a clean English
+                # phrase when forced to English was English all along.
+                if _is_clean_latin_phrase(english) and not _is_plausible_thai_display(best):
+                    best = english
+            if best == line["text"]:
+                for other_block, other in row_mates:
+                    if _text_score(other["text"]) <= 1 and other in other_block["lines"]:
+                        other_block["lines"].remove(other)
+                continue
+            if best == original:
+                continue
+            line["text"] = best
+            line["chars"] = None
+            line["bbox"] = tuple(area)
+            for other_block, other in row_mates:
+                if other in other_block["lines"]:
+                    other_block["lines"].remove(other)
+    blocks[:] = [b for b in blocks if b["lines"]]
+
+
+def _is_plausible_thai_display(text: str) -> bool:
+    """Real Thai display text: mostly Thai letters, words of sensible length."""
+    thai = sum(len(m.group()) for m in _THAI_RUN_RE.finditer(text))
+    other = len(re.sub(r"[\s\u0e00-\u0e7f]", "", text))
+    if thai < 4 or other > thai * 0.3:
+        return False
+    # Junk Thai from Latin glyphs is short ("พอพรรค" for 16 Latin letters): compare
+    # character count with the ink width the line occupies... approximated by
+    # requiring at least one Thai vowel or tone mark, which junk usually lacks.
+    return bool(re.search(r"[\u0e30-\u0e3a\u0e40-\u0e4e]", text))
 
 
 def _read_skipped_regions(
@@ -479,13 +712,18 @@ def _read_skipped_regions(
                     area |= fitz.Rect(line["bbox"])
         old_alnum = sum(len(_ALNUM_RE.findall(line["text"])) for _, line in taken)
 
-        reread = ctx.read(area, language, pad_px=12)
-        for block in reread:
-            block["lines"] = [
-                line for line in block["lines"] if len(_ALNUM_RE.findall(line["text"])) >= 2
-            ]
-        reread = [b for b in reread if b["lines"]]
-        new_alnum = sum(len(_ALNUM_RE.findall(l["text"])) for b in reread for l in b["lines"])
+        def attempt(thin: bool) -> tuple[list[dict[str, Any]], int]:
+            found = ctx.read(area, language, pad_px=12, max_line_px=_band_limit(area, ctx), thin=thin)
+            for block in found:
+                block["lines"] = [
+                    line for line in block["lines"] if len(_ALNUM_RE.findall(line["text"])) >= 2
+                ]
+            found = [b for b in found if b["lines"]]
+            return found, sum(len(_ALNUM_RE.findall(l["text"])) for b in found for l in b["lines"])
+
+        reread, new_alnum = attempt(thin=False)
+        if new_alnum <= old_alnum:
+            reread, new_alnum = attempt(thin=True)  # very heavy display fonts
         if new_alnum <= old_alnum:
             continue  # no better than what we had: keep the original lines
         for block, line in taken:
@@ -525,6 +763,7 @@ def _is_bullet_line(text: str) -> bool:
     return bool(
         _BULLET_ONLY_RE.match(text)
         or _LEADING_THAI_BULLET_RE.match(text)
+        or _LEADING_LATIN_BULLET_RE.match(text)
         or text.lstrip().startswith("•")
     )
 
