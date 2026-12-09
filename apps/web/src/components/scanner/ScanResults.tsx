@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import type { ScanReport, TipLevel } from "@/lib/mock-scan";
+import type { ScanReport, TipLevel } from "@/types/scan";
 
 const card = "flex flex-col rounded-[14px] border border-line bg-white p-5";
 

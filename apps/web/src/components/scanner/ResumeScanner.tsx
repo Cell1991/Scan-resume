@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { ScanLine, Upload, X } from "lucide-react";
-import { fileMeta, mockReport, type ScanReport } from "@/lib/mock-scan";
+import { formatFileMeta, scanResume } from "@/lib/api";
+import type { ScanReport } from "@/types/scan";
 import { ScanResults } from "./ScanResults";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -11,7 +12,8 @@ const ACCEPTED = [".pdf", ".docx"];
 type Stage =
   | { kind: "idle" }
   | { kind: "scanning"; step: string; progress: number }
-  | { kind: "done"; report: ScanReport };
+  | { kind: "done"; report: ScanReport }
+  | { kind: "error"; message: string };
 
 const card = "flex flex-col rounded-[14px] border border-line bg-white p-5";
 const fieldLabel = "text-[13px] font-medium text-ink-2";
@@ -50,18 +52,22 @@ export function ResumeScanner() {
       setFileError("กรุณาเลือกไฟล์เรซูเม่ก่อน");
       return;
     }
-    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const hasJob = Boolean(jobTitle.trim() || jd.trim());
+    setStage({ kind: "scanning", step: "อัปโหลดและแกะข้อความจากไฟล์", progress: 35 });
 
-    setStage({ kind: "scanning", step: "อ่านข้อความจากไฟล์", progress: 25 });
-    await wait(600);
-    setStage({ kind: "scanning", step: "ดึงทักษะ", progress: 55 });
-    await wait(500);
-    if (hasJob) {
-      setStage({ kind: "scanning", step: "เทียบกับตำแหน่งงาน", progress: 85 });
-      await wait(500);
+    try {
+      if (hasJob) {
+        setStage({ kind: "scanning", step: "วิเคราะห์โครงสร้าง ATS และเทียบทักษะกับตำแหน่งงาน", progress: 70 });
+      }
+      const report = await scanResume(file, jobTitle, jd);
+      setStage({ kind: "done", report });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "เกิดข้อผิดพลาดระหว่างเชื่อมต่อเซิร์ฟเวอร์หลังบ้าน";
+      setStage({ kind: "error", message });
     }
-    setStage({ kind: "done", report: mockReport(hasJob) });
   }
 
   return (
@@ -109,8 +115,8 @@ export function ResumeScanner() {
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-semibold">{file.name}</div>
                 <div className="text-xs text-muted">
-                  {fileMeta(file)}
-                  {stage.kind === "done" && " · อัปโหลดแล้ว"}
+                  {formatFileMeta(file)}
+                  {stage.kind === "done" && " · สแกนแล้ว"}
                 </div>
               </div>
               <button
@@ -198,6 +204,13 @@ export function ResumeScanner() {
           </div>
         )}
         {stage.kind === "done" && <ScanResults report={stage.report} />}
+        {stage.kind === "error" && (
+          <Placeholder
+            tone="error"
+            title="ไม่สามารถสแกนเรซูเม่ได้"
+            body={stage.message}
+          />
+        )}
       </section>
     </div>
   );

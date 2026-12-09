@@ -1,11 +1,52 @@
 import type {
   CritiqueResult,
   ParsedResume,
+  ScanReport,
   SkillGapResult,
 } from "@/types/scan";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export function formatFileMeta(file: File): string {
+  const ext = file.name.toLowerCase().endsWith(".pdf") ? "PDF" : "DOCX";
+  const mb = file.size / (1024 * 1024);
+  const sizeLabel =
+    mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+  return `${ext} · ${sizeLabel}`;
+}
+
+async function extractApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+    if (typeof data?.detail?.message === "string") return data.detail.message;
+  } catch {
+    // ignore non-JSON error bodies
+  }
+  return `${fallback} (${res.status})`;
+}
+
+export async function scanResume(
+  file: File,
+  jobTitle: string,
+  jobDescription: string
+): Promise<ScanReport> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("job_title", jobTitle);
+  formData.append("job_description", jobDescription);
+
+  const res = await fetch(`${API_BASE_URL}/api/scan`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถสแกนเรซูเม่ได้"));
+  }
+  return res.json();
+}
 
 export async function parseResumeFile(file: File): Promise<ParsedResume> {
   const formData = new FormData();
@@ -17,7 +58,7 @@ export async function parseResumeFile(file: File): Promise<ParsedResume> {
   });
 
   if (!res.ok) {
-    throw new Error(`Failed to parse resume: ${res.statusText}`);
+    throw new Error(await extractApiError(res, "Failed to parse resume"));
   }
   return res.json();
 }
@@ -36,7 +77,7 @@ export async function matchResumeWithJd(
   });
 
   if (!res.ok) {
-    throw new Error(`Failed to match resume: ${res.statusText}`);
+    throw new Error(await extractApiError(res, "Failed to match resume"));
   }
   return res.json();
 }
@@ -55,7 +96,7 @@ export async function critiqueResume(
   });
 
   if (!res.ok) {
-    throw new Error(`Failed to critique resume: ${res.statusText}`);
+    throw new Error(await extractApiError(res, "Failed to critique resume"));
   }
   return res.json();
 }

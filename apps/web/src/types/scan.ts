@@ -25,3 +25,31 @@ export interface CritiqueResult {
   hr_strengths: string[];
   hr_weaknesses: string[];
 }
+
+export type TipLevel = "important" | "fix" | "suggest";
+
+export interface ScanMetric {
+  label: string;
+  value: number;
+}
+
+export interface ScanInfoRow {
+  label: string;
+  value: string;
+}
+
+export interface ScanTip {
+  level: TipLevel;
+  title: string;
+  body: string;
+}
+
+export interface ScanReport {
+  score: number;
+  atsPassed: boolean;
+  metrics: ScanMetric[];
+  info: ScanInfoRow[];
+  matched: string[] | null;
+  missing: string[] | null;
+  tips: ScanTip[];
+}

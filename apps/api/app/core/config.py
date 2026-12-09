@@ -1,0 +1,31 @@
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    app_name: str = "Scan-Resume API"
+    app_version: str = "0.2.0"
+    cors_origins: str = "http://localhost:3000"
+
+    # OWASP File Upload Security Limits (aligned with frontend 10 MB limit)
+    max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_docx_uncompressed_bytes: int = 25 * 1024 * 1024  # 25 MB (Zip Bomb guard)
+    max_docx_compression_ratio: float = 100.0
+    max_pdf_pages: int = 10
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,24 +1,26 @@
-import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import critique, match, parse
+from app.core.config import get_settings
+from app.routers import critique, match, parse, scan
+
+settings = get_settings()
 
 app = FastAPI(
-    title="Scan-Resume API",
-    description="Document parsing, ATS scoring, and AI resume critique service.",
-    version="0.1.0",
+    title=settings.app_name,
+    description="Document parsing, ATS readability auditing, hybrid scoring, and AI resume critique service.",
+    version=settings.app_version,
 )
 
-origins = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in origins],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+app.include_router(scan.router, prefix="/api", tags=["scan"])
 app.include_router(parse.router, prefix="/api", tags=["parse"])
 app.include_router(match.router, prefix="/api", tags=["match"])
 app.include_router(critique.router, prefix="/api", tags=["critique"])
@@ -26,4 +28,4 @@ app.include_router(critique.router, prefix="/api", tags=["critique"])
 
 @app.get("/health")
 def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "version": settings.app_version}
