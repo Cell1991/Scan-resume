@@ -1,10 +1,18 @@
 import type { Metadata } from "next";
+import { IBM_Plex_Sans_Thai } from "next/font/google";
 import "./globals.css";
 
+const plexThai = IBM_Plex_Sans_Thai({
+  subsets: ["thai", "latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-plex-thai",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Scan-Resume | AI Resume Scanner & ATS Optimizer",
+  title: "สแกนเรซูเม่ | Resume Scanner",
   description:
-    "Analyze your resume against job descriptions, optimize ATS keywords, improve action verbs, and get HR-style feedback.",
+    "อัปโหลดเรซูเม่ แล้วเทียบกับตำแหน่งงาน ระบบจะดึงข้อมูล ให้คะแนน และแนะนำจุดที่ควรแก้",
 };
 
 export default function RootLayout({
@@ -13,8 +21,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+    <html lang="th" className={plexThai.variable}>
+      <body className="min-h-screen bg-page font-sans text-ink antialiased">
         {children}
       </body>
     </html>

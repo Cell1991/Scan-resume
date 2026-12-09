@@ -1,32 +1,41 @@
+import { ScanLine } from "lucide-react";
+import { ResumeScanner } from "@/components/scanner";
+
 export default function HomePage() {
   return (
-    <main className="mx-auto max-w-6xl px-6 py-12">
-      <header className="mb-10">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-          AI Resume Scanner &amp; ATS Optimizer
-        </h1>
-        <p className="mt-2 text-slate-600">
-          Upload your resume and paste a job description to get an ATS match
-          score, missing skills breakdown, action verb suggestions, and HR
-          critique.
-        </p>
+    <>
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-4 px-8 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-[34px] items-center justify-center rounded-[9px] bg-ink">
+              <ScanLine className="size-[18px] text-white" aria-hidden />
+            </div>
+            <span className="text-[17px] font-bold">Resume Scanner</span>
+          </div>
+          <nav className="flex flex-wrap gap-1">
+            <a
+              href="/"
+              aria-current="page"
+              className="rounded-lg bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent"
+            >
+              สแกนเรซูเม่
+            </a>
+          </nav>
+        </div>
       </header>
 
-      <section className="grid gap-6 md:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold">1. Resume Upload / Editor</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Dropzone &amp; live editor component placeholder.
+      <main className="mx-auto box-border max-w-[1240px] px-8 pt-8 pb-14">
+        <div className="mb-6">
+          <h1 className="mb-1.5 text-[30px] leading-[1.3] font-bold">
+            สแกนเรซูเม่
+          </h1>
+          <p className="text-[15px] text-[#565B67]">
+            อัปโหลดเรซูเม่ แล้วเทียบกับตำแหน่งงาน ระบบจะดึงข้อมูล ให้คะแนน
+            และแนะนำจุดที่ควรแก้
           </p>
         </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold">2. Job Description (JD)</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            JD input &amp; skill extraction placeholder.
-          </p>
-        </div>
-      </section>
-    </main>
+        <ResumeScanner />
+      </main>
+    </>
   );
 }
