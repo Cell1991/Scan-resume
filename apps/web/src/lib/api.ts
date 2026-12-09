@@ -9,7 +9,8 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export function formatFileMeta(file: File): string {
-  const ext = file.name.toLowerCase().endsWith(".pdf") ? "PDF" : "DOCX";
+  const name = file.name.toLowerCase();
+  const ext = name.endsWith(".pdf") ? "PDF" : name.endsWith(".docx") ? "DOCX" : "รูปภาพ";
   const mb = file.size / (1024 * 1024);
   const sizeLabel =
     mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;

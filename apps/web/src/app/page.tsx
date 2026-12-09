@@ -20,6 +20,12 @@ export default function HomePage() {
             >
               สแกนเรซูเม่
             </a>
+            <a href="#" className="rounded-lg px-3.5 py-2.5 text-sm text-[#4A4F5C] hover:bg-page">
+              ประวัติการสแกน
+            </a>
+            <a href="#" className="rounded-lg px-3.5 py-2.5 text-sm text-[#4A4F5C] hover:bg-page">
+              ตั้งค่าเกณฑ์
+            </a>
           </nav>
         </div>
       </header>
@@ -30,7 +36,7 @@ export default function HomePage() {
             สแกนเรซูเม่
           </h1>
           <p className="text-[15px] text-[#565B67]">
-            อัปโหลดเรซูเม่ แล้วเทียบกับตำแหน่งงาน ระบบจะดึงข้อมูล ให้คะแนน
+            อัปโหลดเรซูเม่ ระบบจะตรวจตามเกณฑ์ที่ตั้งไว้ ดึงข้อมูล ให้คะแนน
             และแนะนำจุดที่ควรแก้
           </p>
         </div>

@@ -10,10 +10,10 @@ const TIP_STYLE: Record<TipLevel, { label: string; cls: string }> = {
 };
 
 function verdict(score: number): string {
-  if (score >= 85) return "เหมาะกับตำแหน่งมาก";
-  if (score >= 70) return "เหมาะกับตำแหน่งระดับดี";
-  if (score >= 55) return "พอใช้ ยังปรับได้อีก";
-  return "ยังต้องปรับปรุง";
+  if (score >= 85) return "ผ่านเกณฑ์ระดับดีมาก";
+  if (score >= 70) return "ผ่านเกณฑ์ระดับดี";
+  if (score >= 55) return "ผ่านเกณฑ์ระดับพอใช้";
+  return "ยังไม่ผ่านเกณฑ์";
 }
 
 const RADIUS = 54;
@@ -94,14 +94,14 @@ export function ScanResults({ report }: { report: ScanReport }) {
         </div>
 
         <div className={`${card} gap-3`}>
-          <h2 className="text-base font-semibold">ทักษะเทียบกับตำแหน่งงาน</h2>
+          <h2 className="text-base font-semibold">ทักษะเทียบกับเกณฑ์</h2>
           {matched === null || missing === null ? (
             <p className="text-sm text-muted">
-              ใส่ชื่อตำแหน่งหรือรายละเอียดงานด้านซ้าย เพื่อเทียบทักษะกับงานที่สมัคร
+              ยังไม่ได้ตั้งเกณฑ์ทักษะ ตั้งได้ที่เมนู “ตั้งค่าเกณฑ์”
             </p>
           ) : (
             <>
-              <div className="text-[13px] font-medium text-ink-2">ตรงกับงาน ({matched.length})</div>
+              <div className="text-[13px] font-medium text-ink-2">ตรงตามเกณฑ์ ({matched.length})</div>
               <div className="flex flex-wrap gap-2">
                 {matched.length === 0 && <span className="text-[13px] text-muted">ยังไม่พบ</span>}
                 {matched.map((s) => (
@@ -116,7 +116,7 @@ export function ScanResults({ report }: { report: ScanReport }) {
               </div>
               <div className="text-[13px] font-medium text-ink-2">ยังขาด ({missing.length})</div>
               <div className="flex flex-wrap gap-2">
-                {missing.length === 0 && <span className="text-[13px] text-muted">ครบตามที่ JD ระบุ</span>}
+                {missing.length === 0 && <span className="text-[13px] text-muted">ครบตามเกณฑ์</span>}
                 {missing.map((s) => (
                   <span
                     key={s}
@@ -162,6 +162,13 @@ export function ScanResults({ report }: { report: ScanReport }) {
           className="h-11 cursor-pointer rounded-[10px] border border-field bg-white px-[18px] text-sm font-medium hover:bg-page"
         >
           ดาวน์โหลดรายงาน PDF
+        </button>
+        <button
+          type="button"
+          onClick={() => {}}
+          className="h-11 cursor-pointer rounded-[10px] bg-ink px-[18px] text-sm font-semibold text-white hover:bg-ink-2"
+        >
+          บันทึกผู้สมัคร
         </button>
       </div>
     </div>

@@ -7,7 +7,7 @@ import type { ScanReport } from "@/types/scan";
 import { ScanResults } from "./ScanResults";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const ACCEPTED = [".pdf", ".docx"];
+const ACCEPTED = [".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp"];
 
 type Stage =
   | { kind: "idle" }
@@ -16,17 +16,12 @@ type Stage =
   | { kind: "error"; message: string };
 
 const card = "flex flex-col rounded-[14px] border border-line bg-white p-5";
-const fieldLabel = "text-[13px] font-medium text-ink-2";
-const field =
-  "box-border rounded-lg border border-field px-3 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20";
 
 export function ResumeScanner() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [jobTitle, setJobTitle] = useState("");
-  const [jd, setJd] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
 
   const scanning = stage.kind === "scanning";
@@ -34,7 +29,7 @@ export function ResumeScanner() {
   function pickFile(f: File | undefined) {
     if (!f) return;
     const ok = ACCEPTED.some((ext) => f.name.toLowerCase().endsWith(ext));
-    if (!ok) return setFileError("รองรับเฉพาะไฟล์ PDF หรือ DOCX");
+    if (!ok) return setFileError("รองรับเฉพาะไฟล์ PDF, DOCX หรือรูปภาพ");
     if (f.size > MAX_BYTES) return setFileError("ไฟล์ใหญ่เกิน 10 MB");
     setFileError(null);
     setFile(f);
@@ -52,14 +47,10 @@ export function ResumeScanner() {
       setFileError("กรุณาเลือกไฟล์เรซูเม่ก่อน");
       return;
     }
-    const hasJob = Boolean(jobTitle.trim() || jd.trim());
-    setStage({ kind: "scanning", step: "อัปโหลดและแกะข้อความจากไฟล์", progress: 35 });
+    setStage({ kind: "scanning", step: "อ่านข้อความ → ดึงทักษะ → ตรวจตามเกณฑ์", progress: 62 });
 
     try {
-      if (hasJob) {
-        setStage({ kind: "scanning", step: "วิเคราะห์โครงสร้าง ATS และเทียบทักษะกับตำแหน่งงาน", progress: 70 });
-      }
-      const report = await scanResume(file, jobTitle, jd);
+      const report = await scanResume(file, "", "");
       setStage({ kind: "done", report });
     } catch (err) {
       const message =
@@ -75,7 +66,7 @@ export function ResumeScanner() {
       {/* LEFT: input */}
       <section className="no-print flex min-w-0 flex-[1_1_340px] flex-col gap-4">
         <div className={`${card} gap-3.5`}>
-          <h2 className="text-base font-semibold">1. ไฟล์เรซูเม่</h2>
+          <h2 className="text-base font-semibold">ไฟล์เรซูเม่</h2>
           <label
             htmlFor="resume-file"
             onDragOver={(e) => {
@@ -94,7 +85,7 @@ export function ResumeScanner() {
           >
             <Upload className="size-[30px] text-accent" strokeWidth={1.8} aria-hidden />
             <span className="text-[15px] font-semibold">ลากไฟล์มาวาง หรือคลิกเพื่อเลือก</span>
-            <span className="text-[13px] text-muted">PDF หรือ DOCX · ไม่เกิน 10 MB</span>
+            <span className="text-[13px] text-muted">PDF, DOCX หรือรูปภาพ · ไม่เกิน 10 MB</span>
             <input
               ref={inputRef}
               id="resume-file"
@@ -132,33 +123,6 @@ export function ResumeScanner() {
           )}
         </div>
 
-        <div className={`${card} gap-3`}>
-          <h2 className="text-base font-semibold">
-            2. ตำแหน่งงานที่สมัคร{" "}
-            <span className="text-[13px] font-normal text-muted">(ไม่บังคับ)</span>
-          </h2>
-          <label htmlFor="job-title" className={fieldLabel}>
-            ชื่อตำแหน่ง
-          </label>
-          <input
-            id="job-title"
-            value={jobTitle}
-            onChange={(e) => setJobTitle(e.target.value)}
-            placeholder="เช่น Frontend Developer"
-            className={`${field} h-11`}
-          />
-          <label htmlFor="jd" className={fieldLabel}>
-            รายละเอียดงาน (Job Description)
-          </label>
-          <textarea
-            id="jd"
-            rows={5}
-            value={jd}
-            onChange={(e) => setJd(e.target.value)}
-            placeholder="วางรายละเอียดงานจากประกาศรับสมัคร"
-            className={`${field} resize-y py-2.5 leading-relaxed`}
-          />
-        </div>
 
         <button
           type="button"
@@ -182,7 +146,7 @@ export function ResumeScanner() {
         {stage.kind === "idle" && (
           <Placeholder
             title="ผลการสแกนจะแสดงที่นี่"
-            body="เลือกไฟล์เรซูเม่ ใส่ตำแหน่งงานถ้ามี แล้วกด “สแกนเรซูเม่”"
+            body="เลือกไฟล์เรซูเม่ แล้วกด “สแกนเรซูเม่”"
           />
         )}
         {stage.kind === "scanning" && (
@@ -217,14 +181,16 @@ export function ResumeScanner() {
 }
 
 function FileBadge({ name }: { name: string }) {
-  const isPdf = name.toLowerCase().endsWith(".pdf");
+  const lower = name.toLowerCase();
+  const isPdf = lower.endsWith(".pdf");
+  const isDocx = lower.endsWith(".docx");
   return (
     <div
       className={`flex size-9 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold ${
-        isPdf ? "bg-bad-bg text-bad" : "bg-accent-soft text-accent"
+        isPdf ? "bg-bad-bg text-bad" : isDocx ? "bg-accent-soft text-accent" : "bg-ok-bg text-ok"
       }`}
     >
-      {isPdf ? "PDF" : "DOCX"}
+      {isPdf ? "PDF" : isDocx ? "DOCX" : "IMG"}
     </div>
   );
 }
