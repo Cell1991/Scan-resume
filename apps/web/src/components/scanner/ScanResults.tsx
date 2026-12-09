@@ -1,6 +1,41 @@
 import { Check } from "lucide-react";
 import type { ScanReport, TipLevel } from "@/types/scan";
 
+// Soft-skill names the API returns (apps/api ats_scorer SOFT_SKILL_ALIASES);
+// anything else in matched/missing is treated as a hard skill.
+const SOFT_SKILLS = new Set([
+  "Communication",
+  "Leadership",
+  "Teamwork",
+  "Collaboration",
+  "Problem Solving",
+  "Agile / Scrum",
+  "Ownership",
+  "Time Management",
+  "Analytical Thinking",
+]);
+
+type SkillGroup = { name: string; desc: string; matched: string[]; missing: string[] };
+
+function groupSkills(matched: string[] | null, missing: string[] | null): SkillGroup[] {
+  if (matched === null || missing === null) return [];
+  const isSoft = (s: string) => SOFT_SKILLS.has(s);
+  return [
+    {
+      name: "Hard Skill",
+      desc: "ทักษะเทคนิค",
+      matched: matched.filter((s) => !isSoft(s)),
+      missing: missing.filter((s) => !isSoft(s)),
+    },
+    {
+      name: "Soft Skill",
+      desc: "ทักษะการทำงานร่วมกับคน",
+      matched: matched.filter(isSoft),
+      missing: missing.filter(isSoft),
+    },
+  ].filter((g) => g.matched.length + g.missing.length > 0);
+}
+
 const card = "flex flex-col rounded-[14px] border border-line bg-white p-5";
 
 const TIP_STYLE: Record<TipLevel, { label: string; cls: string }> = {
@@ -21,6 +56,18 @@ const CIRC = 2 * Math.PI * RADIUS;
 
 export function ScanResults({ report }: { report: ScanReport }) {
   const { score, atsPassed, metrics, info, matched, missing, tips } = report;
+  const skillGroups = groupSkills(matched, missing);
+  // Design shows per-group Hard/Soft bars in place of the combined keyword bar.
+  const bars =
+    skillGroups.length > 0
+      ? [
+          ...skillGroups.map((g) => ({
+            label: g.name,
+            value: Math.round((100 * g.matched.length) / (g.matched.length + g.missing.length)),
+          })),
+          ...metrics.filter((m) => m.label !== "คีย์เวิร์ดและทักษะ"),
+        ]
+      : metrics;
 
   return (
     <div className="flex flex-col gap-4">
@@ -64,7 +111,7 @@ export function ScanResults({ report }: { report: ScanReport }) {
               {atsPassed ? "ผ่านเกณฑ์ ATS" : "ยังไม่ผ่านเกณฑ์ ATS"}
             </span>
           </div>
-          {metrics.map((m) => (
+          {bars.map((m) => (
             <div
               key={m.label}
               className="grid grid-cols-[140px_minmax(0,1fr)_40px] items-center gap-3 text-[13px]"
@@ -99,33 +146,51 @@ export function ScanResults({ report }: { report: ScanReport }) {
             <p className="text-sm text-muted">
               ยังไม่ได้ตั้งเกณฑ์ทักษะ ตั้งได้ที่เมนู “ตั้งค่าเกณฑ์”
             </p>
+          ) : skillGroups.length === 0 ? (
+            <p className="text-sm text-muted">ไม่พบทักษะที่ระบุในเกณฑ์</p>
           ) : (
             <>
-              <div className="text-[13px] font-medium text-ink-2">ตรงตามเกณฑ์ ({matched.length})</div>
-              <div className="flex flex-wrap gap-2">
-                {matched.length === 0 && <span className="text-[13px] text-muted">ยังไม่พบ</span>}
-                {matched.map((s) => (
-                  <span
-                    key={s}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-ok-bg px-2.5 py-1.5 text-[13px] font-medium text-ok"
-                  >
-                    <Check className="size-3" strokeWidth={3} aria-hidden />
-                    {s}
-                  </span>
-                ))}
+              <div className="flex flex-wrap gap-3.5 text-xs text-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-[3px] border border-ok bg-ok-bg" aria-hidden />
+                  ตรงตามเกณฑ์
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-[3px] border border-dashed border-warn bg-warn-bg" aria-hidden />
+                  ยังขาด
+                </span>
               </div>
-              <div className="text-[13px] font-medium text-ink-2">ยังขาด ({missing.length})</div>
-              <div className="flex flex-wrap gap-2">
-                {missing.length === 0 && <span className="text-[13px] text-muted">ครบตามเกณฑ์</span>}
-                {missing.map((s) => (
-                  <span
-                    key={s}
-                    className="rounded-lg border border-dashed border-warn-line bg-warn-bg px-2.5 py-1.5 text-[13px] font-medium text-warn"
-                  >
-                    + {s}
-                  </span>
-                ))}
-              </div>
+              {skillGroups.map((g) => (
+                <div key={g.name} className="flex flex-col gap-2.5 border-t border-line-soft pt-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-sm font-bold">
+                      {g.name} <span className="text-xs font-normal text-muted">{g.desc}</span>
+                    </span>
+                    <span className="text-xs font-semibold text-ink-2">
+                      ตรง {g.matched.length} จาก {g.matched.length + g.missing.length}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {g.matched.map((s) => (
+                      <span
+                        key={s}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-ok-bg px-2.5 py-1.5 text-[13px] font-medium text-ok"
+                      >
+                        <Check className="size-3" strokeWidth={3} aria-hidden />
+                        {s}
+                      </span>
+                    ))}
+                    {g.missing.map((s) => (
+                      <span
+                        key={s}
+                        className="rounded-lg border border-dashed border-warn-line bg-warn-bg px-2.5 py-1.5 text-[13px] font-medium text-warn"
+                      >
+                        + {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </>
           )}
         </div>
