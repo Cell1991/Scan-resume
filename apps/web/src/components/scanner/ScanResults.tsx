@@ -17,7 +17,29 @@ const SOFT_SKILLS = new Set([
 
 type SkillGroup = { name: string; desc: string; matched: string[]; missing: string[] };
 
-function groupSkills(matched: string[] | null, missing: string[] | null): SkillGroup[] {
+function groupSkills(report: ScanReport): SkillGroup[] {
+  if (report.hardSkills || report.softSkills) {
+    const groups: SkillGroup[] = [];
+    if (report.hardSkills) {
+      groups.push({
+        name: "Hard Skill",
+        desc: "ทักษะเทคนิค",
+        matched: report.hardSkills.matched,
+        missing: report.hardSkills.missing,
+      });
+    }
+    if (report.softSkills) {
+      groups.push({
+        name: "Soft Skill",
+        desc: "ทักษะการทำงานร่วมกับคน",
+        matched: report.softSkills.matched,
+        missing: report.softSkills.missing,
+      });
+    }
+    return groups.filter((g) => g.matched.length + g.missing.length > 0);
+  }
+
+  const { matched, missing } = report;
   if (matched === null || missing === null) return [];
   const isSoft = (s: string) => SOFT_SKILLS.has(s);
   return [
@@ -56,7 +78,7 @@ const CIRC = 2 * Math.PI * RADIUS;
 
 export function ScanResults({ report }: { report: ScanReport }) {
   const { score, atsPassed, metrics, info, matched, missing, tips } = report;
-  const skillGroups = groupSkills(matched, missing);
+  const skillGroups = groupSkills(report);
   // Design shows per-group Hard/Soft bars in place of the combined keyword bar.
   const bars =
     skillGroups.length > 0

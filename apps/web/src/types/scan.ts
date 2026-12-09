@@ -44,6 +44,19 @@ export interface ScanTip {
   body: string;
 }
 
+export interface SkillGroupBreakdown {
+  matched: string[];
+  missing: string[];
+}
+
+export interface KeywordComparisonItem {
+  keyword: string;
+  category: "hard_skill" | "soft_skill" | "keyword";
+  jd_count: number;
+  resume_count: number;
+  status: "matched" | "partial" | "missing";
+}
+
 export interface ScanReport {
   score: number;
   atsPassed: boolean;
@@ -52,4 +65,7 @@ export interface ScanReport {
   matched: string[] | null;
   missing: string[] | null;
   tips: ScanTip[];
+  hardSkills?: SkillGroupBreakdown | null;
+  softSkills?: SkillGroupBreakdown | null;
+  keywordComparison?: KeywordComparisonItem[] | null;
 }

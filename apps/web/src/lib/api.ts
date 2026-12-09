@@ -6,7 +6,7 @@ import type {
 } from "@/types/scan";
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
 export function formatFileMeta(file: File): string {
   const name = file.name.toLowerCase();
@@ -41,6 +41,7 @@ export async function scanResume(
   const res = await fetch(`${API_BASE_URL}/api/scan`, {
     method: "POST",
     body: formData,
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!res.ok) {

@@ -12,6 +12,8 @@ node_modules/
 apps/web/.next/
 apps/web/out/
 apps/web/build/
+apps/web/next-env.d.ts
+*.tsbuildinfo
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
