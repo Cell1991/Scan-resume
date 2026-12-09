@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { ScanLine, Upload, X } from "lucide-react";
 import { formatFileMeta, scanResume } from "@/lib/api";
+import { MOCK_CRITERIA, criteriaToJobDescription } from "@/lib/mockCriteria";
 import type { ScanReport } from "@/types/scan";
 import { ScanResults } from "./ScanResults";
 
@@ -50,7 +51,11 @@ export function ResumeScanner() {
     setStage({ kind: "scanning", step: "อ่านข้อความ → ดึงทักษะ → ตรวจตามเกณฑ์", progress: 62 });
 
     try {
-      const report = await scanResume(file, "", "");
+      const report = await scanResume(
+        file,
+        MOCK_CRITERIA.jobTitle,
+        criteriaToJobDescription(MOCK_CRITERIA)
+      );
       setStage({ kind: "done", report });
     } catch (err) {
       const message =
