@@ -1,9 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { ScanLine, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ScanLine, Upload, X } from "lucide-react";
 import { formatFileMeta, scanResume } from "@/lib/api";
-import { MOCK_CRITERIA, criteriaToJobDescription } from "@/lib/mockCriteria";
+import {
+  DEFAULT_PROFILES,
+  loadActiveCriteria,
+  saveActiveProfileId,
+  type CriteriaProfile,
+} from "@/lib/criteriaStorage";
+import { criteriaToJobDescription } from "@/lib/mockCriteria";
 import type { ScanReport } from "@/types/scan";
 import { ScanResults } from "./ScanResults";
 
@@ -23,7 +29,17 @@ export function ResumeScanner() {
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [profiles, setProfiles] = useState<CriteriaProfile[]>(DEFAULT_PROFILES);
+  const [activeId, setActiveId] = useState<string>(DEFAULT_PROFILES[0].id);
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
+
+  useEffect(() => {
+    const loaded = loadActiveCriteria();
+    setProfiles(loaded.profiles);
+    setActiveId(loaded.activeProfile.id);
+  }, []);
+
+  const criteria = profiles.find((p) => p.id === activeId) ?? profiles[0];
 
   const scanning = stage.kind === "scanning";
 
@@ -53,8 +69,10 @@ export function ResumeScanner() {
     try {
       const report = await scanResume(
         file,
-        MOCK_CRITERIA.jobTitle,
-        criteriaToJobDescription(MOCK_CRITERIA)
+        criteria.jobTitle,
+        criteriaToJobDescription(criteria),
+        criteria.hardSkills,
+        criteria.softSkills
       );
       setStage({ kind: "done", report });
     } catch (err) {
@@ -128,6 +146,18 @@ export function ResumeScanner() {
           )}
         </div>
 
+        {/* Active Criteria Custom Dropdown */}
+        <div className={`${card} gap-2.5`}>
+          <span className="text-sm font-semibold text-ink-2">เกณฑ์ที่ใช้สแกนปัจจุบัน</span>
+          <CriteriaDropdown
+            profiles={profiles}
+            activeProfile={criteria}
+            onSelect={(id) => {
+              setActiveId(id);
+              saveActiveProfileId(id);
+            }}
+          />
+        </div>
 
         <button
           type="button"
@@ -220,6 +250,95 @@ function Placeholder({
         {title}
       </div>
       <div className="text-sm text-muted">{body}</div>
+    </div>
+  );
+}
+
+function CriteriaDropdown({
+  profiles,
+  activeProfile,
+  onSelect,
+}: {
+  profiles: CriteriaProfile[];
+  activeProfile: CriteriaProfile;
+  onSelect: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, []);
+
+  return (
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`flex h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border bg-white px-3.5 text-left transition-all outline-none ${
+          open
+            ? "border-accent ring-2 ring-accent/20"
+            : "border-field hover:border-accent/60 hover:bg-[#FAFBFF]"
+        }`}
+      >
+        <span className="truncate text-sm font-semibold text-ink">
+          {activeProfile.jobTitle}
+        </span>
+        <ChevronDown
+          className={`size-4 shrink-0 text-muted transition-transform duration-200 ${
+            open ? "rotate-180 text-accent" : ""
+          }`}
+          aria-hidden
+        />
+      </button>
+
+      {open && (
+        <ul
+          role="listbox"
+          aria-label="เลือกตำแหน่งงาน"
+          className="absolute right-0 left-0 z-30 mt-1.5 flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-xl border border-line bg-white p-1.5 shadow-[0_12px_32px_rgba(15,23,42,0.12)]"
+        >
+          {profiles.map((p) => {
+            const selected = p.id === activeProfile.id;
+            return (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    onSelect(p.id);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    selected
+                      ? "bg-accent-soft font-semibold text-accent"
+                      : "text-ink hover:bg-page"
+                  }`}
+                >
+                  <span className="truncate">{p.jobTitle}</span>
+                  {selected && <Check className="size-4 shrink-0 text-accent" aria-hidden />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

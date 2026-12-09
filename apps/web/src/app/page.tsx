@@ -1,34 +1,10 @@
-import { ScanLine } from "lucide-react";
+import { Navbar } from "@/components/Navbar";
 import { ResumeScanner } from "@/components/scanner";
 
 export default function HomePage() {
   return (
     <>
-      <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-310 flex-wrap items-center justify-between gap-4 px-8 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8.5 items-center justify-center rounded-[9px] bg-ink">
-              <ScanLine className="size-4.5 text-white" aria-hidden />
-            </div>
-            <span className="text-[17px] font-bold">Resume Scanner</span>
-          </div>
-          <nav className="flex flex-wrap gap-1">
-            <a
-              href="/"
-              aria-current="page"
-              className="rounded-lg bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent"
-            >
-              สแกนเรซูเม่
-            </a>
-            <a href="#" className="rounded-lg px-3.5 py-2.5 text-sm text-[#4A4F5C] hover:bg-page">
-              ประวัติการสแกน
-            </a>
-            <a href="#" className="rounded-lg px-3.5 py-2.5 text-sm text-[#4A4F5C] hover:bg-page">
-              ตั้งค่าเกณฑ์
-            </a>
-          </nav>
-        </div>
-      </header>
+      <Navbar active="scan" />
 
       <main className="mx-auto box-border max-w-310 px-8 pt-8 pb-14">
         <div className="mb-6">

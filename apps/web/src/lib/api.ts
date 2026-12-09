@@ -31,12 +31,20 @@ async function extractApiError(res: Response, fallback: string): Promise<string>
 export async function scanResume(
   file: File,
   jobTitle: string,
-  jobDescription: string
+  jobDescription: string,
+  requiredHardSkills: string[] = [],
+  requiredSoftSkills: string[] = []
 ): Promise<ScanReport> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("job_title", jobTitle);
   formData.append("job_description", jobDescription);
+  if (requiredHardSkills.length > 0) {
+    formData.append("required_hard_skills", JSON.stringify(requiredHardSkills));
+  }
+  if (requiredSoftSkills.length > 0) {
+    formData.append("required_soft_skills", JSON.stringify(requiredSoftSkills));
+  }
 
   const res = await fetch(`${API_BASE_URL}/api/scan`, {
     method: "POST",
@@ -46,6 +54,38 @@ export async function scanResume(
 
   if (!res.ok) {
     throw new Error(await extractApiError(res, "ไม่สามารถสแกนเรซูเม่ได้"));
+  }
+  return res.json();
+}
+
+export async function getSkillsCatalog(): Promise<{
+  hard_skills: string[];
+  soft_skills: string[];
+}> {
+  const res = await fetch(`${API_BASE_URL}/api/skills`, {
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถดึงรายการทักษะได้"));
+  }
+  return res.json();
+}
+
+export async function extractJdFromUrl(url: string): Promise<{
+  url: string;
+  title: string;
+  raw_text: string;
+  extracted_hard_skills: string[];
+  extracted_soft_skills: string[];
+}> {
+  const res = await fetch(`${API_BASE_URL}/api/jd/extract`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถดึงข้อมูลจาก URL ได้"));
   }
   return res.json();
 }
