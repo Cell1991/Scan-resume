@@ -202,7 +202,14 @@ export function ResumeScanner() {
             <div className="text-sm text-muted">{stage.step}</div>
           </div>
         )}
-        {stage.kind === "done" && <ScanResults report={stage.report} />}
+        {stage.kind === "done" && (
+          <ScanResults
+            key={`${file?.name}-${criteria.id}-${stage.report.score}`}
+            report={stage.report}
+            filename={file?.name ?? ""}
+            jobTitle={criteria.jobTitle}
+          />
+        )}
         {stage.kind === "error" && (
           <Placeholder
             tone="error"

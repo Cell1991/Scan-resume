@@ -1,4 +1,8 @@
+"use client";
+
+import { useState } from "react";
 import { Check, X } from "lucide-react";
+import { saveScanHistory } from "@/lib/api";
 import type { ScanReport, TipLevel } from "@/types/scan";
 
 // Soft-skill names the API returns (apps/api ats_scorer SOFT_SKILL_ALIASES);
@@ -76,7 +80,19 @@ function verdict(score: number): string {
 const RADIUS = 54;
 const CIRC = 2 * Math.PI * RADIUS;
 
-export function ScanResults({ report }: { report: ScanReport }) {
+export function ScanResults({
+  report,
+  filename = "",
+  jobTitle = "",
+  readOnly = false,
+}: {
+  report: ScanReport;
+  filename?: string;
+  jobTitle?: string;
+  readOnly?: boolean;
+}) {
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
   const { score, atsPassed, metrics, info, matched, missing, tips } = report;
   const skillGroups = groupSkills(report);
   // Design shows per-group Hard/Soft bars in place of the combined keyword bar.
@@ -243,7 +259,12 @@ export function ScanResults({ report }: { report: ScanReport }) {
         ))}
       </div>
 
-      <div className="no-print flex flex-wrap justify-end gap-3">
+      <div className="no-print flex flex-wrap items-center justify-end gap-3">
+        {saveError && (
+          <span role="alert" className="text-xs text-bad">
+            {saveError}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => window.print()}
@@ -251,13 +272,41 @@ export function ScanResults({ report }: { report: ScanReport }) {
         >
           ดาวน์โหลดรายงาน PDF
         </button>
-        <button
-          type="button"
-          onClick={() => {}}
-          className="h-11 cursor-pointer rounded-[10px] bg-ink px-4.5 text-sm font-semibold text-white hover:bg-ink-2"
-        >
-          บันทึกผู้สมัคร
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            disabled={saveState === "saving" || saveState === "saved"}
+            onClick={async () => {
+              setSaveState("saving");
+              setSaveError(null);
+              try {
+                await saveScanHistory({
+                  filename,
+                  job_title: jobTitle,
+                  report,
+                });
+                setSaveState("saved");
+              } catch (err) {
+                setSaveState("error");
+                setSaveError(
+                  err instanceof Error ? err.message : "ไม่สามารถบันทึกผู้สมัครได้"
+                );
+              }
+            }}
+            className={`inline-flex h-11 items-center gap-1.5 rounded-[10px] px-4.5 text-sm font-semibold transition-colors ${
+              saveState === "saved"
+                ? "cursor-default bg-ok-bg text-ok"
+                : "cursor-pointer bg-ink text-white hover:bg-ink-2 disabled:cursor-wait disabled:opacity-70"
+            }`}
+          >
+            {saveState === "saved" && <Check className="size-4" aria-hidden />}
+            {saveState === "saving"
+              ? "กำลังบันทึก..."
+              : saveState === "saved"
+              ? "บันทึกผู้สมัครแล้ว"
+              : "บันทึกผู้สมัคร"}
+          </button>
+        )}
       </div>
     </div>
   );

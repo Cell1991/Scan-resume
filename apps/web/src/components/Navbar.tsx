@@ -18,9 +18,9 @@ export function Navbar({ active }: { active: "scan" | "history" | "criteria" }) 
           <Link href="/" aria-current={active === "scan" ? "page" : undefined} className={active === "scan" ? activeCls : idleCls}>
             สแกนเรซูเม่
           </Link>
-          <a href="#" className={active === "history" ? activeCls : idleCls}>
+          <Link href="/history" aria-current={active === "history" ? "page" : undefined} className={active === "history" ? activeCls : idleCls}>
             ประวัติการสแกน
-          </a>
+          </Link>
           <Link href="/criteria" aria-current={active === "criteria" ? "page" : undefined} className={active === "criteria" ? activeCls : idleCls}>
             ตั้งค่าเกณฑ์
           </Link>

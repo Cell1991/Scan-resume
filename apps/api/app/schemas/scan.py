@@ -178,3 +178,26 @@ class JdExtractResponse(BaseModel):
     raw_text: str
     extracted_hard_skills: list[str]
     extracted_soft_skills: list[str]
+
+
+class SaveScanRequest(BaseModel):
+    candidate_name: str = ""
+    email: str = ""
+    job_title: str = ""
+    filename: str = ""
+    report: ScanReport
+
+
+class ScanHistorySummary(BaseModel):
+    id: str
+    candidate_name: str
+    email: str
+    job_title: str
+    filename: str
+    score: int = Field(ge=0, le=100)
+    atsPassed: bool
+    created_at: str
+
+
+class ScanHistoryDetail(ScanHistorySummary):
+    report: ScanReport

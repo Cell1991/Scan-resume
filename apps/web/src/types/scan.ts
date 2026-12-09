@@ -69,3 +69,18 @@ export interface ScanReport {
   softSkills?: SkillGroupBreakdown | null;
   keywordComparison?: KeywordComparisonItem[] | null;
 }
+
+export interface ScanHistorySummary {
+  id: string;
+  candidate_name: string;
+  email: string;
+  job_title: string;
+  filename: string;
+  score: number;
+  atsPassed: boolean;
+  created_at: string;
+}
+
+export interface ScanHistoryDetail extends ScanHistorySummary {
+  report: ScanReport;
+}

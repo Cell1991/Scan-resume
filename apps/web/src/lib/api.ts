@@ -1,6 +1,8 @@
 import type {
   CritiqueResult,
   ParsedResume,
+  ScanHistoryDetail,
+  ScanHistorySummary,
   ScanReport,
   SkillGapResult,
 } from "@/types/scan";
@@ -141,4 +143,61 @@ export async function critiqueResume(
     throw new Error(await extractApiError(res, "Failed to critique resume"));
   }
   return res.json();
+}
+
+export async function saveScanHistory(payload: {
+  candidate_name?: string;
+  email?: string;
+  job_title?: string;
+  filename?: string;
+  report: ScanReport;
+}): Promise<ScanHistorySummary> {
+  const res = await fetch(`${API_BASE_URL}/api/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถบันทึกประวัติการสแกนได้"));
+  }
+  return res.json();
+}
+
+export async function listScanHistory(
+  query = "",
+  jobTitle = ""
+): Promise<ScanHistorySummary[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set("q", query.trim());
+  if (jobTitle.trim()) params.set("job_title", jobTitle.trim());
+  const qs = params.toString();
+
+  const res = await fetch(`${API_BASE_URL}/api/scans${qs ? `?${qs}` : ""}`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถดึงประวัติการสแกนได้"));
+  }
+  return res.json();
+}
+
+export async function getScanHistoryDetail(scanId: string): Promise<ScanHistoryDetail> {
+  const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่พบประวัติการสแกนนี้"));
+  }
+  return res.json();
+}
+
+export async function deleteScanHistory(scanId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}`, {
+    method: "DELETE",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถลบประวัติการสแกนได้"));
+  }
 }
