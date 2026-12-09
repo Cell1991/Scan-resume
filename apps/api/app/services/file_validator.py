@@ -14,12 +14,16 @@ from typing import Literal
 import zipfile
 
 import fitz  # PyMuPDF
+from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
 
 PDF_MAGIC = b"%PDF-"
 ZIP_MAGIC = b"PK\x03\x04"
-ALLOWED_EXTENSIONS = {".pdf", ".docx"}
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+JPEG_MAGIC = b"\xff\xd8\xff"
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 REQUIRED_OOXML_ENTRIES = {"[Content_Types].xml", "word/document.xml"}
 PDF_ACTIVE_CONTENT_RE = re.compile(
     r"/S\s*/(?:JavaScript|Launch)\b|/JS\s*[\(<]",
@@ -40,7 +44,7 @@ class FileValidationError(Exception):
 @dataclass(frozen=True)
 class ValidatedUpload:
     filename: str
-    file_type: Literal["pdf", "docx"]
+    file_type: Literal["pdf", "docx", "image"]
     content: bytes
 
 
@@ -61,24 +65,28 @@ def validate_upload_bytes(
         raise FileValidationError(
             400,
             "UNSUPPORTED_EXTENSION",
-            "Unsupported file format. Only .pdf and .docx files are accepted.",
+            "รองรับเฉพาะไฟล์ .pdf, .docx หรือรูปภาพ (.png, .jpg, .jpeg, .webp) เท่านั้น",
         )
 
     size = len(content)
     if size == 0:
-        raise FileValidationError(400, "EMPTY_FILE", "Uploaded file is empty.")
+        raise FileValidationError(400, "EMPTY_FILE", "ไฟล์ที่อัปโหลดว่างเปล่า")
 
     if size > cfg.max_upload_size_bytes:
         max_mb = cfg.max_upload_size_bytes / (1024 * 1024)
         raise FileValidationError(
             413,
             "FILE_TOO_LARGE",
-            f"File exceeds maximum allowed size of {max_mb:.1f} MB.",
+            f"ไฟล์มีขนาดใหญ่เกินกำหนด ({max_mb:.0f} MB)",
         )
 
     if ext == ".pdf":
         _validate_pdf(content, cfg)
         return ValidatedUpload(filename=safe_name, file_type="pdf", content=content)
+
+    if ext in IMAGE_EXTENSIONS:
+        _validate_image(content, ext)
+        return ValidatedUpload(filename=safe_name, file_type="image", content=content)
 
     _validate_docx(content, cfg)
     return ValidatedUpload(filename=safe_name, file_type="docx", content=content)
@@ -187,4 +195,23 @@ def _validate_docx(content: bytes, cfg: Settings) -> None:
             422,
             "CORRUPTED_DOCX",
             "Unable to open DOCX archive; the file may be corrupted.",
+        ) from exc
+
+
+def _validate_image(content: bytes, ext: str) -> None:
+    if ext == ".png" and not content.startswith(PNG_MAGIC):
+        raise FileValidationError(400, "INVALID_IMAGE_SIGNATURE", "ไฟล์ PNG ไม่ถูกต้อง")
+    if ext in (".jpg", ".jpeg") and not content.startswith(JPEG_MAGIC):
+        raise FileValidationError(400, "INVALID_IMAGE_SIGNATURE", "ไฟล์ JPEG ไม่ถูกต้อง")
+    if ext == ".webp" and not (content.startswith(b"RIFF") and content[8:12] == b"WEBP"):
+        raise FileValidationError(400, "INVALID_IMAGE_SIGNATURE", "ไฟล์ WebP ไม่ถูกต้อง")
+
+    try:
+        with Image.open(io.BytesIO(content)) as img:
+            img.verify()
+    except (UnidentifiedImageError, Exception) as exc:
+        raise FileValidationError(
+            422,
+            "CORRUPTED_IMAGE",
+            "ไม่สามารถอ่านไฟล์รูปภาพได้ ไฟล์อาจเสียหาย",
         ) from exc

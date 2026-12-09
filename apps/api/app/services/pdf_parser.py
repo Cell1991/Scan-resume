@@ -51,9 +51,24 @@ class _ExtractionArtifacts:
 
 
 def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
-    """Parse validated PDF/DOCX resume bytes into structured text, sections, and ATS audit."""
-    file_type = "pdf" if filename.lower().endswith(".pdf") else "docx"
-    artifacts = _extract_pdf(content) if file_type == "pdf" else _extract_docx(content)
+    """Parse validated PDF/DOCX/Image resume bytes into structured text, sections, and ATS audit."""
+    lower_name = filename.lower()
+    if lower_name.endswith(".pdf"):
+        file_type = "pdf"
+        artifacts = _extract_pdf(content)
+    elif lower_name.endswith(".docx"):
+        file_type = "docx"
+        artifacts = _extract_docx(content)
+    else:
+        file_type = "image"
+        artifacts = _ExtractionArtifacts(
+            raw_text="",
+            body_text="",
+            header_footer_text="",
+            page_count=1,
+            has_images=True,
+            is_scanned_pdf=True,
+        )
 
     normalized_raw = normalize_text(artifacts.raw_text)
     normalized_body = normalize_text(artifacts.body_text)

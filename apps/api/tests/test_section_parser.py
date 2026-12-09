@@ -29,6 +29,17 @@ def test_phone_ignores_year_range_when_no_phone_present() -> None:
     assert contact.phone is None
 
 
+def test_candidate_name_skips_contact_information_heading() -> None:
+    text = """
+    CONTACT INFORMATION
+    celleb1991@gmail.com
+    +66 61 349 2857
+    Kittipong Dev
+    """
+    contact = extract_contact_info(text)
+    assert contact.candidate_name == "Kittipong Dev"
+
+
 def test_bilingual_thai_and_english_section_segmentation() -> None:
     raw = normalize_text(
         """

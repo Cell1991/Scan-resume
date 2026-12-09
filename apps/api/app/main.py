@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
-from app.routers import critique, match, parse, scan
+from app.routers import critique, jd, match, parse, scan
 
 settings = get_settings()
 
@@ -21,6 +21,7 @@ app.add_middleware(
 )
 
 app.include_router(scan.router, prefix="/api", tags=["scan"])
+app.include_router(jd.router, prefix="/api", tags=["jd"])
 app.include_router(parse.router, prefix="/api", tags=["parse"])
 app.include_router(match.router, prefix="/api", tags=["match"])
 app.include_router(critique.router, prefix="/api", tags=["critique"])

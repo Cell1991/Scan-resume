@@ -7,13 +7,20 @@ class Settings(BaseSettings):
 
     app_name: str = "Scan-Resume API"
     app_version: str = "0.2.0"
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # OWASP File Upload Security Limits (aligned with frontend 10 MB limit)
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
     max_docx_uncompressed_bytes: int = 25 * 1024 * 1024  # 25 MB (Zip Bomb guard)
     max_docx_compression_ratio: float = 100.0
     max_pdf_pages: int = 10
+
+    # LLM Critique Settings (optional — falls back to deterministic bullet critique if unset)
+    llm_provider: str = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
 
     model_config = SettingsConfigDict(
         env_file=".env",

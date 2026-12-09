@@ -274,3 +274,20 @@ def test_api_scan_endpoint_with_and_without_jd() -> None:
     assert "Kubernetes" in jd_body["missing"]
     assert "Redis" in jd_body["missing"]
     assert len(jd_body["metrics"]) == 3
+
+
+def test_api_scan_accepts_png_image_and_flags_ats_unfriendly() -> None:
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 100), color="white").save(buf, format="PNG")
+    resp = client.post(
+        "/api/scan",
+        files={"file": ("resume.png", buf.getvalue(), "image/png")},
+        data={"job_title": "", "job_description": ""},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["atsPassed"] is False
+    assert any(tip["level"] == "important" for tip in body["tips"])

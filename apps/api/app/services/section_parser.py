@@ -23,7 +23,21 @@ GITHUB_RE = re.compile(
     re.IGNORECASE,
 )
 URL_RE = re.compile(r"https?://[^\s<>)\"']+", re.IGNORECASE)
-BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•●▪◦‣⁃➢➤–—]|\d+[.)])\s+(.+)$")
+BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•●▪◦‣⁃➢➤▸►✓\uf0b7–—]|\d+[.)])\s+(.+)$")
+
+NON_NAME_LINES = frozenset({
+    "contact",
+    "contact information",
+    "contact info",
+    "contact details",
+    "personal information",
+    "personal details",
+    "resume",
+    "curriculum vitae",
+    "cv",
+    "ข้อมูลติดต่อ",
+    "ประวัติย่อ",
+})
 
 CORE_SECTIONS = ("experience", "education", "skills")
 
@@ -147,8 +161,8 @@ def extract_candidate_name(text: str) -> str | None:
         line = raw_line.strip()
         if not line:
             continue
-        if _match_heading(line) is not None:
-            break
+        if _match_heading(line) is not None or line.rstrip(":").strip().lower() in NON_NAME_LINES:
+            continue
         if (
             "@" in line
             or "http" in line.lower()

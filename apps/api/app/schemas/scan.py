@@ -23,7 +23,7 @@ class ContactInfo(BaseModel):
 
 class DocumentMetadata(BaseModel):
     filename: str
-    file_type: Literal["pdf", "docx"]
+    file_type: Literal["pdf", "docx", "image"]
     file_size_bytes: int
     page_count: int
     word_count: int
@@ -69,6 +69,19 @@ class MatchRequest(BaseModel):
     job_description: str
 
 
+class KeywordComparisonItem(BaseModel):
+    keyword: str
+    category: Literal["hard_skill", "soft_skill", "keyword"]
+    jd_count: int = Field(ge=0)
+    resume_count: int = Field(ge=0)
+    status: Literal["matched", "partial", "missing"]
+
+
+class SkillGroupBreakdown(BaseModel):
+    matched: list[str]
+    missing: list[str]
+
+
 class SkillGapResult(BaseModel):
     match_score: float
     grade: Literal["A", "B", "C", "D", "F"]
@@ -77,6 +90,9 @@ class SkillGapResult(BaseModel):
     missing_hard_skills: list[str]
     matched_soft_skills: list[str]
     missing_soft_skills: list[str]
+    keyword_comparison: list[KeywordComparisonItem] = Field(default_factory=list)
+    total_jd_keywords: int = 0
+    matched_jd_keywords: int = 0
 
 
 class ActionVerbSuggestion(BaseModel):
@@ -120,3 +136,45 @@ class ScanReport(BaseModel):
     matched: list[str] | None = None
     missing: list[str] | None = None
     tips: list[ScanTip]
+
+    # Extended Phase 2+3 fields: Hard/Soft separation + Word-by-Word + Grade + Critique
+    grade: Literal["A", "B", "C", "D", "F"] | None = None
+    hardSkills: SkillGroupBreakdown | None = None
+    softSkills: SkillGroupBreakdown | None = None
+    keywordComparison: list[KeywordComparisonItem] | None = None
+    critique: CritiqueResult | None = None
+
+
+class SkillsCatalogResponse(BaseModel):
+    hard_skills: list[str]
+    soft_skills: list[str]
+
+
+class RescoreRequest(BaseModel):
+    resume_text: str
+    job_title: str = ""
+    job_description: str = ""
+    required_hard_skills: list[str] = Field(default_factory=list)
+    required_soft_skills: list[str] = Field(default_factory=list)
+
+
+class RescoreResponse(BaseModel):
+    score: int = Field(ge=0, le=100)
+    grade: Literal["A", "B", "C", "D", "F"]
+    ats_passed: bool
+    bullet_impact_score: int = Field(ge=0, le=100)
+    hardSkills: SkillGroupBreakdown
+    softSkills: SkillGroupBreakdown
+    keywordComparison: list[KeywordComparisonItem]
+
+
+class JdExtractRequest(BaseModel):
+    url: str
+
+
+class JdExtractResponse(BaseModel):
+    url: str
+    title: str
+    raw_text: str
+    extracted_hard_skills: list[str]
+    extracted_soft_skills: list[str]
