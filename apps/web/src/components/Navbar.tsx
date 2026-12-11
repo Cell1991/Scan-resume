@@ -19,7 +19,7 @@ export function Navbar({ active }: { active: "scan" | "history" | "criteria" }) 
             สแกนเรซูเม่
           </Link>
           <Link href="/history" aria-current={active === "history" ? "page" : undefined} className={active === "history" ? activeCls : idleCls}>
-            ประวัติการสแกน
+            ประวัติ
           </Link>
           <Link href="/criteria" aria-current={active === "criteria" ? "page" : undefined} className={active === "criteria" ? activeCls : idleCls}>
             ตั้งค่าเกณฑ์

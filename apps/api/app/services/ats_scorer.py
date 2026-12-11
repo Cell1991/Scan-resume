@@ -75,18 +75,33 @@ HARD_SKILL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 SOFT_SKILL_ALIASES: dict[str, tuple[str, ...]] = {
-    "Communication": ("communication", "communicate", "การสื่อสาร", "สื่อสาร"),
-    "Leadership": ("leadership", "led", "mentor", "ภาวะผู้นำ", "นำทีม"),
-    "Teamwork": ("teamwork", "team player", "การทำงานเป็นทีม", "ร่วมงานกับทีม"),
-    "Collaboration": ("collaboration", "collaborate", "cross-functional", "ประสานงาน"),
-    "Problem Solving": ("problem solving", "problem-solving", "troubleshoot", "แก้ปัญหา"),
-    "Agile / Scrum": ("agile", "scrum", "kanban"),
-    "Ownership": ("ownership", "accountability", "ความรับผิดชอบ"),
-    "Time Management": ("time management", "prioritize", "บริหารเวลา"),
+    "Communication": (
+        "communication", "communicate", "presented", "presentation", "stakeholder",
+        "documentation", "client", "การสื่อสาร", "สื่อสาร", "นำเสนอ",
+    ),
+    "Leadership": (
+        "leadership", "led", "mentor", "mentored", "supervised", "spearheaded",
+        "ภาวะผู้นำ", "นำทีม", "หัวหน้าทีม",
+    ),
+    "Teamwork": (
+        "teamwork", "team player", "with team", "team member", "cross-functional",
+        "group project", "code review", "การทำงานเป็นทีม", "ร่วมงานกับทีม", "ร่วมทีม", "ร่วมพัฒนา",
+    ),
+    "Collaboration": (
+        "collaboration", "collaborate", "collaborated", "cross-functional",
+        "coordinated", "ประสานงาน", "ทำงานร่วมกับ",
+    ),
+    "Problem Solving": (
+        "problem solving", "problem-solving", "troubleshoot", "troubleshooting",
+        "debug", "debugging", "resolved", "root cause", "แก้ปัญหา", "แก้ไขปัญหา",
+    ),
+    "Agile / Scrum": ("agile", "scrum", "kanban", "sprint", "stand-up", "jira"),
+    "Ownership": ("ownership", "accountability", "end-to-end", "ความรับผิดชอบ"),
+    "Time Management": ("time management", "prioritize", "deadline", "บริหารเวลา"),
     "Analytical Thinking": ("analytical", "analysis", "คิดวิเคราะห์", "วิเคราะห์"),
     "Negotiation": ("negotiation", "negotiate", "เจรจาต่อรอง"),
-    "Presentation": ("presentation", "present", "นำเสนอ"),
-    "Adaptability": ("adaptability", "adaptable", "ปรับตัว"),
+    "Presentation": ("presentation", "present", "presented", "นำเสนอ"),
+    "Adaptability": ("adaptability", "adaptable", "fast learner", "ปรับตัว"),
 }
 
 STRONG_ACTION_VERBS = {

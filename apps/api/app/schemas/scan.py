@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 
 
 Severity = Literal["critical", "warning", "info"]
+HrVerdict = Literal["strong_match", "consider", "not_recommended"]
+CandidateStatus = Literal["new", "shortlisted", "interview", "rejected"]
 
 
 class AtsIssue(BaseModel):
@@ -134,6 +136,46 @@ class ScanTip(BaseModel):
     body: str
 
 
+class CandidateProfileSummary(BaseModel):
+    experience_months: int = 0
+    experience_label: str = "ไม่ระบุช่วงเวลา"
+    seniority_level: str = "นักศึกษา / จบใหม่"
+    education: str | None = None
+    gpax: str | None = None
+    languages: list[str] = Field(default_factory=list)
+    github_url: str | None = None
+    linkedin_url: str | None = None
+    portfolio_urls: list[str] = Field(default_factory=list)
+
+
+class SkillEvidenceItem(BaseModel):
+    skill: str
+    category: Literal["hard_skill", "soft_skill"]
+    snippets: list[str] = Field(default_factory=list)
+
+
+class InterviewQuestion(BaseModel):
+    tag: str
+    topic: str
+    question: str
+    hint: str
+
+
+class HrDecision(BaseModel):
+    verdict: HrVerdict
+    verdict_label: str
+    summary: str
+    must_have_matched: list[str] = Field(default_factory=list)
+    must_have_missing: list[str] = Field(default_factory=list)
+    nice_to_have_matched: list[str] = Field(default_factory=list)
+    nice_to_have_missing: list[str] = Field(default_factory=list)
+    bonus_skills: list[str] = Field(default_factory=list)
+    strengths: list[str] = Field(default_factory=list)
+    red_flags: list[str] = Field(default_factory=list)
+    skill_evidence: list[SkillEvidenceItem] = Field(default_factory=list)
+    interview_questions: list[InterviewQuestion] = Field(default_factory=list)
+
+
 class ScanReport(BaseModel):
     """Unified response contract matching apps/web ScanResults.tsx."""
 
@@ -152,10 +194,41 @@ class ScanReport(BaseModel):
     keywordComparison: list[KeywordComparisonItem] | None = None
     critique: CritiqueResult | None = None
 
+    # HR Decision Cockpit fields (optional for backward compatibility with older records)
+    candidateProfile: CandidateProfileSummary | None = None
+    hrDecision: HrDecision | None = None
+
     # Full extracted document text & OCR diagnostics (optional for backward compatibility)
     extractedText: str | None = None
     ocrEngine: str | None = None
     ocrConfidence: float | None = None
+
+
+class BatchScanItem(BaseModel):
+    rank: int | None = None
+    filename: str
+    job_title: str = ""
+    candidate_name: str = ""
+    age: int | None = None
+    email: str = ""
+    score: int = 0
+    verdict: HrVerdict | None = None
+    verdict_label: str = ""
+    must_have_matched: int = 0
+    must_have_total: int = 0
+    experience_label: str = ""
+    error: str | None = None
+    report: ScanReport | None = None
+
+
+class BatchScanResponse(BaseModel):
+    job_title: str
+    total_files: int
+    succeeded: int
+    failed: int
+    strong_match_count: int
+    consider_count: int
+    items: list[BatchScanItem]
 
 
 class SkillsCatalogResponse(BaseModel):
@@ -169,6 +242,17 @@ class RescoreRequest(BaseModel):
     job_description: str = ""
     required_hard_skills: list[str] = Field(default_factory=list)
     required_soft_skills: list[str] = Field(default_factory=list)
+
+
+class ReevaluateRequest(BaseModel):
+    report: ScanReport
+    job_title: str = ""
+    job_description: str = ""
+    required_hard_skills: list[str] = Field(default_factory=list)
+    required_soft_skills: list[str] = Field(default_factory=list)
+    must_have_skills: list[str] = Field(default_factory=list)
+    nice_to_have_skills: list[str] = Field(default_factory=list)
+    min_experience_years: float = 0.0
 
 
 class RescoreResponse(BaseModel):
@@ -198,7 +282,14 @@ class SaveScanRequest(BaseModel):
     email: str = ""
     job_title: str = ""
     filename: str = ""
+    status: CandidateStatus = "new"
+    notes: str = ""
     report: ScanReport
+
+
+class UpdateScanStatusRequest(BaseModel):
+    status: CandidateStatus | None = None
+    notes: str | None = None
 
 
 class ScanHistorySummary(BaseModel):
@@ -209,6 +300,8 @@ class ScanHistorySummary(BaseModel):
     filename: str
     score: int = Field(ge=0, le=100)
     atsPassed: bool
+    status: CandidateStatus = "new"
+    notes: str = ""
     created_at: str
 
 

@@ -1,4 +1,6 @@
 import type {
+  BatchScanResponse,
+  CandidateStatus,
   CritiqueResult,
   ParsedResume,
   ScanHistoryDetail,
@@ -10,7 +12,7 @@ import type {
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
-export function formatFileMeta(file: File): string {
+export function formatFileMeta(file: Pick<File, "name" | "size">): string {
   const name = file.name.toLowerCase();
   const ext = name.endsWith(".pdf") ? "PDF" : name.endsWith(".docx") ? "DOCX" : "รูปภาพ";
   const mb = file.size / (1024 * 1024);
@@ -30,23 +32,57 @@ async function extractApiError(res: Response, fallback: string): Promise<string>
   return `${fallback} (${res.status})`;
 }
 
+export interface ScanCriteriaPayload {
+  jobTitle: string;
+  jobDescription: string;
+  requiredHardSkills?: string[];
+  requiredSoftSkills?: string[];
+  mustHaveSkills?: string[];
+  niceToHaveSkills?: string[];
+  minExperienceYears?: number;
+}
+
+function appendCriteriaFields(formData: FormData, criteria: ScanCriteriaPayload) {
+  formData.append("job_title", criteria.jobTitle);
+  formData.append("job_description", criteria.jobDescription);
+  if (criteria.requiredHardSkills && criteria.requiredHardSkills.length > 0) {
+    formData.append("required_hard_skills", JSON.stringify(criteria.requiredHardSkills));
+  }
+  if (criteria.requiredSoftSkills && criteria.requiredSoftSkills.length > 0) {
+    formData.append("required_soft_skills", JSON.stringify(criteria.requiredSoftSkills));
+  }
+  if (criteria.mustHaveSkills && criteria.mustHaveSkills.length > 0) {
+    formData.append("must_have_skills", JSON.stringify(criteria.mustHaveSkills));
+  }
+  if (criteria.niceToHaveSkills && criteria.niceToHaveSkills.length > 0) {
+    formData.append("nice_to_have_skills", JSON.stringify(criteria.niceToHaveSkills));
+  }
+  if (criteria.minExperienceYears && criteria.minExperienceYears > 0) {
+    formData.append("min_experience_years", String(criteria.minExperienceYears));
+  }
+}
+
 export async function scanResume(
   file: File,
   jobTitle: string,
   jobDescription: string,
   requiredHardSkills: string[] = [],
-  requiredSoftSkills: string[] = []
+  requiredSoftSkills: string[] = [],
+  mustHaveSkills: string[] = [],
+  niceToHaveSkills: string[] = [],
+  minExperienceYears = 0
 ): Promise<ScanReport> {
   const formData = new FormData();
   formData.append("file", file);
-  formData.append("job_title", jobTitle);
-  formData.append("job_description", jobDescription);
-  if (requiredHardSkills.length > 0) {
-    formData.append("required_hard_skills", JSON.stringify(requiredHardSkills));
-  }
-  if (requiredSoftSkills.length > 0) {
-    formData.append("required_soft_skills", JSON.stringify(requiredSoftSkills));
-  }
+  appendCriteriaFields(formData, {
+    jobTitle,
+    jobDescription,
+    requiredHardSkills,
+    requiredSoftSkills,
+    mustHaveSkills,
+    niceToHaveSkills,
+    minExperienceYears,
+  });
 
   const res = await fetch(`${API_BASE_URL}/api/scan`, {
     method: "POST",
@@ -56,6 +92,70 @@ export async function scanResume(
 
   if (!res.ok) {
     throw new Error(await extractApiError(res, "ไม่สามารถสแกนเรซูเม่ได้"));
+  }
+  return res.json();
+}
+
+export async function reevaluateScanReport(
+  report: ScanReport,
+  criteria: ScanCriteriaPayload
+): Promise<ScanReport> {
+  const res = await fetch(`${API_BASE_URL}/api/scan/reevaluate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      report,
+      job_title: criteria.jobTitle,
+      job_description: criteria.jobDescription,
+      required_hard_skills: criteria.requiredHardSkills ?? [],
+      required_soft_skills: criteria.requiredSoftSkills ?? [],
+      must_have_skills: criteria.mustHaveSkills ?? [],
+      nice_to_have_skills: criteria.niceToHaveSkills ?? [],
+      min_experience_years: criteria.minExperienceYears ?? 0,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถคำนวณคะแนนใหม่ได้"));
+  }
+  return res.json();
+}
+
+export async function batchScanResumes(
+  files: File[],
+  criteria: ScanCriteriaPayload,
+  perFileCriteria?: ScanCriteriaPayload[]
+): Promise<BatchScanResponse> {
+  const formData = new FormData();
+  for (const f of files) {
+    formData.append("files", f);
+  }
+  appendCriteriaFields(formData, criteria);
+  if (perFileCriteria && perFileCriteria.length === files.length) {
+    formData.append(
+      "item_criteria_json",
+      JSON.stringify(
+        perFileCriteria.map((c) => ({
+          job_title: c.jobTitle,
+          job_description: c.jobDescription,
+          required_hard_skills: c.requiredHardSkills ?? [],
+          required_soft_skills: c.requiredSoftSkills ?? [],
+          must_have_skills: c.mustHaveSkills ?? [],
+          nice_to_have_skills: c.niceToHaveSkills ?? [],
+          min_experience_years: c.minExperienceYears ?? 0,
+        }))
+      )
+    );
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/scan/batch`, {
+    method: "POST",
+    body: formData,
+    signal: AbortSignal.timeout(Math.max(120_000, files.length * 30_000)),
+  });
+
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถสแกนเรซูเม่หลายไฟล์ได้"));
   }
   return res.json();
 }
@@ -150,6 +250,8 @@ export async function saveScanHistory(payload: {
   email?: string;
   job_title?: string;
   filename?: string;
+  status?: CandidateStatus;
+  notes?: string;
   report: ScanReport;
 }): Promise<ScanHistorySummary> {
   const res = await fetch(`${API_BASE_URL}/api/scans`, {
@@ -166,11 +268,13 @@ export async function saveScanHistory(payload: {
 
 export async function listScanHistory(
   query = "",
-  jobTitle = ""
+  jobTitle = "",
+  status: CandidateStatus | "" = ""
 ): Promise<ScanHistorySummary[]> {
   const params = new URLSearchParams();
   if (query.trim()) params.set("q", query.trim());
   if (jobTitle.trim()) params.set("job_title", jobTitle.trim());
+  if (status) params.set("status", status);
   const qs = params.toString();
 
   const res = await fetch(`${API_BASE_URL}/api/scans${qs ? `?${qs}` : ""}`, {
@@ -192,6 +296,22 @@ export async function getScanHistoryDetail(scanId: string): Promise<ScanHistoryD
   return res.json();
 }
 
+export async function updateScanHistoryStatus(
+  scanId: string,
+  payload: { status?: CandidateStatus; notes?: string }
+): Promise<ScanHistorySummary> {
+  const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถอัปเดตสถานะผู้สมัครได้"));
+  }
+  return res.json();
+}
+
 export async function deleteScanHistory(scanId: string): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}`, {
     method: "DELETE",
@@ -200,4 +320,31 @@ export async function deleteScanHistory(scanId: string): Promise<void> {
   if (!res.ok) {
     throw new Error(await extractApiError(res, "ไม่สามารถลบประวัติการสแกนได้"));
   }
+}
+
+export function downloadCsvFile(
+  headers: string[],
+  rows: (string | number | null | undefined)[][],
+  filename: string
+): void {
+  const escapeCell = (val: string | number | null | undefined) => {
+    const str = val == null ? "" : String(val);
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+  const csvLines = [
+    headers.map(escapeCell).join(","),
+    ...rows.map((r) => r.map(escapeCell).join(",")),
+  ];
+  // UTF-8 BOM so Thai characters open cleanly in Microsoft Excel
+  const blob = new Blob(["\uFEFF" + csvLines.join("\r\n")], {
+    type: "text/csv;charset=utf-8;",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

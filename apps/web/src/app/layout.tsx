@@ -1,18 +1,26 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Sans_Thai } from "next/font/google";
+import { Anuphan, Plus_Jakarta_Sans } from "next/font/google";
+import { ScannerSessionProvider } from "@/lib/scannerSession";
 import "./globals.css";
 
-const plexThai = IBM_Plex_Sans_Thai({
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-latin",
+  display: "swap",
+});
+
+const anuphan = Anuphan({
   subsets: ["thai", "latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-plex-thai",
+  variable: "--font-thai",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "สแกนเรซูเม่ | Resume Scanner",
+  title: "สแกนเรซูเม่ | ระบบคัดกรองผู้สมัคร",
   description:
-    "อัปโหลดเรซูเม่ ระบบจะตรวจตามเกณฑ์ที่ตั้งไว้ ดึงข้อมูล ให้คะแนน และแนะนำจุดที่ควรแก้",
+    "อัปโหลดเรซูเม่ทีละใบหรือหลายไฟล์พร้อมกัน เพื่อประเมินความเหมาะสม เทียบทักษะ และเตรียมคำถามสัมภาษณ์",
 };
 
 export default function RootLayout({
@@ -21,9 +29,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th" className={plexThai.variable}>
-      <body className="min-h-screen bg-page font-sans text-ink antialiased">
-        {children}
+    <html lang="th" className={`${plusJakarta.variable} ${anuphan.variable}`}>
+      <body className="min-h-screen bg-page font-sans text-ink leading-[1.6] antialiased">
+        <ScannerSessionProvider>{children}</ScannerSessionProvider>
       </body>
     </html>
   );

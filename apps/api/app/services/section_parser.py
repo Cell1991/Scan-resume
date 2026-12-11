@@ -657,7 +657,11 @@ def extract_candidate_name(
     return None
 
 
-def extract_contact_info(text: str, name_hint: str | None = None) -> ContactInfo:
+def extract_contact_info(
+    text: str,
+    name_hint: str | None = None,
+    link_uris: list[str] | None = None,
+) -> ContactInfo:
     """Extract candidate name, age, email, phone, LinkedIn, GitHub, and portfolio URLs."""
     email_match = EMAIL_RE.search(text)
     email = email_match.group(0) if email_match else None
@@ -688,6 +692,33 @@ def extract_contact_info(text: str, name_hint: str | None = None) -> ContactInfo
             continue
         if url not in portfolio_urls:
             portfolio_urls.append(url)
+
+    # Also inspect embedded PDF/DOCX hyperlink annotations (handles clickable usernames/icons)
+    for raw_uri in link_uris or []:
+        uri = raw_uri.strip().rstrip(".,;:/")
+        if not uri or uri.lower().startswith("mailto:") or uri.lower().startswith("tel:"):
+            continue
+        lower = uri.lower()
+        if "linkedin.com/in/" in lower:
+            if not linkedin_url:
+                linkedin_url = uri
+            continue
+        if "github.com/" in lower:
+            if not github_url:
+                github_url = uri
+            continue
+        if any(
+            skip in lower
+            for skip in (
+                "schemas.openxmlformats.org",
+                "w3.org",
+                "fonts.googleapis.com",
+                "canva.com/help",
+            )
+        ):
+            continue
+        if lower.startswith(("http://", "https://")) and uri not in portfolio_urls:
+            portfolio_urls.append(uri)
 
     return ContactInfo(
         candidate_name=candidate_name,

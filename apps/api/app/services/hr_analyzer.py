@@ -1,0 +1,698 @@
+"""HR Decision Intelligence Engine: candidate profile extraction, Must-Have/Nice-to-Have
+evaluation, skill evidence lookup, red-flag detection, and tailored interview questions.
+
+100% deterministic and bilingual (Thai + English) so HR gets instant, reproducible
+screening decisions without requiring external API keys.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+import re
+
+from app.schemas.scan import (
+    CandidateProfileSummary,
+    ContactInfo,
+    HrDecision,
+    HrVerdict,
+    InterviewQuestion,
+    SkillEvidenceItem,
+    SkillGapResult,
+)
+from app.services.ats_scorer import (
+    HARD_SKILL_ALIASES,
+    METRIC_RE,
+    SOFT_SKILL_ALIASES,
+    extract_all_resume_skills,
+)
+
+_MONTH_NUM: dict[str, int] = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+    "ม.ค.": 1, "ม.ค": 1, "มกราคม": 1,
+    "ก.พ.": 2, "ก.พ": 2, "กุมภาพันธ์": 2,
+    "มี.ค.": 3, "มี.ค": 3, "มีนาคม": 3,
+    "เม.ย.": 4, "เม.ย": 4, "เมษายน": 4,
+    "พ.ค.": 5, "พ.ค": 5, "พฤษภาคม": 5,
+    "มิ.ย.": 6, "มิ.ย": 6, "มิถุนายน": 6,
+    "ก.ค.": 7, "ก.ค": 7, "กรกฎาคม": 7,
+    "ส.ค.": 8, "ส.ค": 8, "สิงหาคม": 8,
+    "ก.ย.": 9, "ก.ย": 9, "กันยายน": 9,
+    "ต.ค.": 10, "ต.ค": 10, "ตุลาคม": 10,
+    "พ.ย.": 11, "พ.ย": 11, "พฤศจิกายน": 11,
+    "ธ.ค.": 12, "ธ.ค": 12, "ธันวาคม": 12,
+}
+_MON_PAT = "|".join(sorted((re.escape(k) for k in _MONTH_NUM), key=len, reverse=True))
+_DATE_RANGE_FULL_RE = re.compile(
+    rf"(?:(?:\d{{1,2}}\s+)?({_MON_PAT})\.?\s+)?((?:19|20|25)\d{{2}})\s*(?:[-–—]|to|ถึง)\s*"
+    rf"(?:(present|current|now|ปัจจุบัน)|(?:(?:\d{{1,2}}\s+)?({_MON_PAT})\.?\s+)?((?:19|20|25)\d{{2}}))",
+    re.IGNORECASE,
+)
+_NUMERIC_YM_RANGE_RE = re.compile(
+    r"(?:(\d{1,2})[/.-])?((?:19|20|25)\d{2})\s*(?:[-–—]|to|ถึง)\s*"
+    r"(?:(present|current|now|ปัจจุบัน)|(?:(\d{1,2})[/.-])?((?:19|20|25)\d{2}))",
+    re.IGNORECASE,
+)
+_EXPLICIT_EXP_YEARS_RE = re.compile(
+    r"(?:(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s+(?:of\s+)?experience|ประสบการณ์(?:ทำงาน|การทำงาน)?\s*(?:กว่า|มากกว่า)?\s*(\d+(?:\.\d+)?)\+?\s*ปี)",
+    re.IGNORECASE,
+)
+_INTERN_LINE_RE = re.compile(r"\b(?:intern|internship|trainee|co-op|สหกิจ|ฝึกงาน)\b", re.IGNORECASE)
+_STUDENT_HINT_RE = re.compile(
+    r"\b(?:undergraduate|student|expected\s+20\d{2}|expected\s+graduation|กำลังศึกษา|นักศึกษา)\b",
+    re.IGNORECASE,
+)
+
+_GPAX_RE = re.compile(r"\b(?:gpax?|grade\s+point|เกรดเฉลี่ย)\s*[:=\-]?\s*([0-4]\.\d{1,2})(?:\s*/\s*4(?:\.00?)?)?", re.IGNORECASE)
+_DEGREE_LINE_RE = re.compile(
+    r"\b(?:ph\.?d|doctorate|m\.?sc|m\.?eng|m\.?b\.?a|m\.?a|master(?:'s)?|"
+    r"b\.?sc|b\.?eng|b\.?b\.?a|b\.?a|b\.?tech|bachelor(?:'s)?|diploma|associate)\b|"
+    r"(?:ปริญญาเอก|ปริญญาโท|ปริญญาตรี|วท\.บ\.|วศ\.บ\.|บธ\.บ\.|ศศ\.บ\.|ปวส\.|วิทยาศาสตรบัณฑิต|วิศวกรรมศาสตรบัณฑิต|บริหารธุรกิจบัณฑิต)",
+    re.IGNORECASE,
+)
+_UNI_LINE_RE = re.compile(
+    r"(?:university|institute|college|school\s+of|polytechnic|มหาวิทยาลัย|สถาบันเทคโนโลยี|วิทยาลัย)",
+    re.IGNORECASE,
+)
+_LANG_LINE_RE = re.compile(
+    r"\b(thai|english|japanese|chinese|mandarin|korean|german|french|ภาษาไทย|ภาษาอังกฤษ|ภาษาญี่ปุ่น|ภาษาจีน)\b"
+    r"(?:\s*[\(\[:\-–—]?\s*((?:cefr\s*)?[abc][12]|native|fluent|proficient|advanced|upper[- ]intermediate|intermediate|conversational|basic|beginner|good|fair|ดีมาก|ดี|พอใช้|เจ้าของภาษา|สื่อสารได้)\)?\]?)?",
+    re.IGNORECASE,
+)
+_LANG_TEST_RE = re.compile(
+    r"\b(TOEIC\s*[:\-]?\s*\d{3}|IELTS\s*[:\-]?\s*\d(?:\.\d)?|TOEFL\s*[:\-]?\s*\d{2,3}|JLPT\s*N[1-5]|HSK\s*[1-6]|CU-TEP\s*[:\-]?\s*\d{2,3}|TU-GET\s*[:\-]?\s*\d{2,3}|CEFR\s*[:\-]?\s*[ABC][12])\b",
+    re.IGNORECASE,
+)
+
+_LANG_DISPLAY: dict[str, str] = {
+    "thai": "ไทย",
+    "ภาษาไทย": "ไทย",
+    "english": "อังกฤษ",
+    "ภาษาอังกฤษ": "อังกฤษ",
+    "japanese": "ญี่ปุ่น",
+    "ภาษาญี่ปุ่น": "ญี่ปุ่น",
+    "chinese": "จีน",
+    "mandarin": "จีน",
+    "ภาษาจีน": "จีน",
+    "korean": "เกาหลี",
+    "german": "เยอรมัน",
+    "french": "ฝรั่งเศส",
+}
+
+
+def _to_ce(year: int) -> int:
+    return year - 543 if year >= 2400 else year
+
+
+def _normalize_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if not cleaned.lower().startswith(("http://", "https://")):
+        return "https://" + cleaned
+    return cleaned
+
+
+def _merge_month_intervals(intervals: list[tuple[int, int]]) -> int:
+    """Merge overlapping [start_month, end_month] intervals and return total unique months."""
+    if not intervals:
+        return 0
+    sorted_iv = sorted(intervals)
+    merged: list[tuple[int, int]] = [sorted_iv[0]]
+    for start, end in sorted_iv[1:]:
+        prev_s, prev_e = merged[-1]
+        if start <= prev_e:
+            merged[-1] = (prev_s, max(prev_e, end))
+        else:
+            merged.append((start, end))
+    return sum(max(1, e - s) for s, e in merged)
+
+
+def _extract_experience_summary(
+    raw_text: str,
+    sections: dict[str, str],
+    today: date | None = None,
+) -> tuple[int, str, str, bool]:
+    """Return (total_months, thai_label, seniority_level, has_job_hopping)."""
+    ref = today or date.today()
+    now_ym = ref.year * 12 + ref.month
+
+    exp_text = sections.get("experience", "")
+    # Do not count education date ranges as work experience
+    fulltime_intervals: list[tuple[int, int]] = []
+    intern_intervals: list[tuple[int, int]] = []
+    short_stints = 0
+
+    lines = exp_text.splitlines() if exp_text else []
+    for idx, raw_line in enumerate(lines):
+        line = raw_line.strip()
+        if not line:
+            continue
+        context_window = " ".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
+        is_intern = bool(_INTERN_LINE_RE.search(context_window))
+
+        matched_any = False
+        for m in _DATE_RANGE_FULL_RE.finditer(line):
+            m1_str, y1_str, is_pres, m2_str, y2_str = m.groups()
+            y1 = _to_ce(int(y1_str))
+            if not (1980 <= y1 <= ref.year + 1):
+                continue
+            m1 = _MONTH_NUM.get((m1_str or "").lower(), 1)
+            start_ym = y1 * 12 + m1
+            if is_pres:
+                end_ym = now_ym
+            elif y2_str:
+                y2 = _to_ce(int(y2_str))
+                if not (y1 <= y2 <= ref.year + 2):
+                    continue
+                m2 = _MONTH_NUM.get((m2_str or "").lower(), 12 if m1_str is None else m1)
+                end_ym = min(now_ym, y2 * 12 + m2)
+            else:
+                continue
+            dur = max(1, end_ym - start_ym)
+            if dur > 480:
+                continue
+            matched_any = True
+            if is_intern:
+                intern_intervals.append((start_ym, end_ym))
+            else:
+                fulltime_intervals.append((start_ym, end_ym))
+                if not is_pres and 1 <= dur <= 9:
+                    short_stints += 1
+
+        if not matched_any:
+            for m in _NUMERIC_YM_RANGE_RE.finditer(line):
+                m1_str, y1_str, is_pres, m2_str, y2_str = m.groups()
+                y1 = _to_ce(int(y1_str))
+                if not (1980 <= y1 <= ref.year + 1):
+                    continue
+                m1 = int(m1_str) if m1_str and 1 <= int(m1_str) <= 12 else 1
+                start_ym = y1 * 12 + m1
+                if is_pres:
+                    end_ym = now_ym
+                elif y2_str:
+                    y2 = _to_ce(int(y2_str))
+                    if not (y1 <= y2 <= ref.year + 2):
+                        continue
+                    m2 = int(m2_str) if m2_str and 1 <= int(m2_str) <= 12 else 12
+                    end_ym = min(now_ym, y2 * 12 + m2)
+                else:
+                    continue
+                dur = max(1, end_ym - start_ym)
+                if dur > 480:
+                    continue
+                if is_intern:
+                    intern_intervals.append((start_ym, end_ym))
+                else:
+                    fulltime_intervals.append((start_ym, end_ym))
+                    if not is_pres and 1 <= dur <= 9:
+                        short_stints += 1
+
+    ft_months = _merge_month_intervals(fulltime_intervals)
+    intern_months = _merge_month_intervals(intern_intervals)
+
+    # Also check explicit summary claim ("5 years of experience" / "ประสบการณ์ 4 ปี")
+    explicit_months = 0
+    for m in _EXPLICIT_EXP_YEARS_RE.finditer(raw_text):
+        val = float(m.group(1) or m.group(2))
+        if 0.5 <= val <= 40:
+            explicit_months = max(explicit_months, round(val * 12))
+
+    # Avoid miscounting a student/intern project date range as full-time work
+    if ft_months == 0 and explicit_months > 0:
+        ft_months = explicit_months
+    elif explicit_months > ft_months and ft_months > 0 and explicit_months <= ft_months + 24:
+        ft_months = explicit_months
+
+    total_months = ft_months if ft_months > 0 else intern_months
+    is_student = bool(_STUDENT_HINT_RE.search(raw_text))
+
+    if ft_months >= 12:
+        yrs, rem = divmod(ft_months, 12)
+        label = f"{yrs} ปี {rem} เดือน" if rem >= 2 else f"{yrs} ปี"
+    elif ft_months > 0:
+        label = f"{ft_months} เดือน"
+    elif intern_months > 0:
+        label = f"ฝึกงาน {intern_months} เดือน"
+    elif is_student or sections.get("projects"):
+        label = "นักศึกษาหรือจบใหม่"
+    else:
+        label = "ไม่ระบุช่วงเวลา"
+
+    if ft_months >= 60:
+        seniority = "ระดับอาวุโส"
+    elif ft_months >= 24:
+        seniority = "ระดับกลาง"
+    elif ft_months >= 6:
+        seniority = "ระดับเริ่มต้น"
+    else:
+        seniority = "นักศึกษาหรือจบใหม่"
+
+    has_job_hopping = short_stints >= 3
+    return total_months, label, seniority, has_job_hopping
+
+
+def _extract_education_summary(raw_text: str, sections: dict[str, str]) -> tuple[str | None, str | None]:
+    edu_text = sections.get("education", "")
+    search_pool = edu_text if edu_text else raw_text
+
+    gpax_match = _GPAX_RE.search(search_pool) or _GPAX_RE.search(raw_text)
+    gpax = gpax_match.group(1) if gpax_match else None
+
+    degree_line: str | None = None
+    uni_line: str | None = None
+    for raw_line in search_pool.splitlines():
+        line = raw_line.strip(" •●-*|")
+        if not line or len(line) < 4:
+            continue
+        if degree_line is None and _DEGREE_LINE_RE.search(line):
+            degree_line = line
+        elif uni_line is None and _UNI_LINE_RE.search(line):
+            uni_line = line
+        if degree_line and uni_line:
+            break
+
+    parts: list[str] = []
+    if degree_line:
+        parts.append(degree_line[:90])
+    if uni_line and (not degree_line or uni_line.lower() not in degree_line.lower()):
+        parts.append(uni_line[:70])
+
+    edu_summary = " · ".join(parts) if parts else None
+    return edu_summary, gpax
+
+
+def _extract_languages(raw_text: str, sections: dict[str, str]) -> list[str]:
+    lang_text = sections.get("languages", "")
+    sources = [lang_text] if lang_text else []
+    # Also scan lines mentioning Languages / ภาษา / CEFR or test scores
+    for line in raw_text.splitlines():
+        if re.search(
+            r"\b(?:language|languages|toeic|ielts|toefl|jlpt|hsk|cefr|tu-get|cu-tep|native|fluent|intermediate)\b|ภาษา",
+            line,
+            re.IGNORECASE,
+        ) or re.search(
+            r"\b(?:thai|english|japanese|chinese|mandarin|korean|german|french)\s*[:\-–—\(]\s*(?:cefr|[abc][12]|native|fluent|proficient|advanced|intermediate|basic|good|fair)",
+            line,
+            re.IGNORECASE,
+        ):
+            sources.append(line)
+    combined = "\n".join(sources)
+    found: list[str] = []
+    seen_keys: set[str] = set()
+
+    for m in _LANG_LINE_RE.finditer(combined):
+        lang_raw = m.group(1).lower()
+        level_raw = (m.group(2) or "").strip()
+        if re.fullmatch(r"(?:cefr\s*)?[abc][12]", level_raw, re.IGNORECASE):
+            lvl_clean = level_raw.upper()
+            if not lvl_clean.startswith("CEFR"):
+                lvl_clean = f"CEFR {lvl_clean}"
+            level_raw = re.sub(r"\s+", " ", lvl_clean)
+        display_lang = _LANG_DISPLAY.get(lang_raw, m.group(1).title())
+        key = display_lang.lower()
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        found.append(f"{display_lang} ({level_raw})" if level_raw else display_lang)
+
+    for m in _LANG_TEST_RE.finditer(raw_text):
+        score_txt = re.sub(r"\s+", " ", m.group(1).upper()).strip()
+        if any(score_txt in existing.upper() for existing in found):
+            continue
+        if score_txt not in found:
+            found.append(score_txt)
+
+    return found[:5]
+
+
+def extract_candidate_profile(
+    raw_text: str,
+    sections: dict[str, str],
+    contact: ContactInfo,
+    today: date | None = None,
+) -> CandidateProfileSummary:
+    """Build an HR-ready candidate snapshot (experience, seniority, education, GPAX, languages, links)."""
+    exp_months, exp_label, seniority, _ = _extract_experience_summary(raw_text, sections, today=today)
+    education, gpax = _extract_education_summary(raw_text, sections)
+    languages = _extract_languages(raw_text, sections)
+
+    return CandidateProfileSummary(
+        experience_months=exp_months,
+        experience_label=exp_label,
+        seniority_level=seniority,
+        education=education,
+        gpax=gpax,
+        languages=languages,
+        github_url=_normalize_url(contact.github_url),
+        linkedin_url=_normalize_url(contact.linkedin_url),
+        portfolio_urls=[u for u in (_normalize_url(p) for p in contact.portfolio_urls) if u][:3],
+    )
+
+
+def _aliases_for_skill(skill: str, category: str) -> tuple[str, ...]:
+    taxonomy = HARD_SKILL_ALIASES if category == "hard_skill" else SOFT_SKILL_ALIASES
+    if skill in taxonomy:
+        return taxonomy[skill]
+    low = skill.lower()
+    for canonical, aliases in taxonomy.items():
+        if canonical.lower() == low or low in aliases:
+            return aliases
+    return (low,)
+
+
+def _line_contains_alias(line_lower: str, alias: str) -> bool:
+    if alias in ("c#", "c++", ".net") or any("\u0e00" <= ch <= "\u0e7f" for ch in alias):
+        return alias in line_lower
+    return bool(re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", line_lower))
+
+
+def extract_skill_evidence(
+    raw_text: str,
+    sections: dict[str, str],
+    matched_hard: list[str],
+    matched_soft: list[str],
+) -> list[SkillEvidenceItem]:
+    """Find actual resume lines proving how the candidate used each matched skill.
+
+    Prioritizes experience/projects sentences over bare skills-section listings.
+    """
+    exp_lines = [
+        ln.strip(" •●-*")
+        for key in ("experience", "projects", "summary")
+        for ln in sections.get(key, "").splitlines()
+        if len(ln.strip()) >= 12
+    ]
+    all_lines = [ln.strip(" •●-*") for ln in raw_text.splitlines() if len(ln.strip()) >= 6]
+
+    evidence: list[SkillEvidenceItem] = []
+    for category, skill_list in (("hard_skill", matched_hard), ("soft_skill", matched_soft)):
+        for skill in skill_list:
+            aliases = _aliases_for_skill(skill, category)
+            snippets: list[str] = []
+            for pool in (exp_lines, all_lines):
+                for ln in pool:
+                    low = ln.lower()
+                    if any(_line_contains_alias(low, a) for a in aliases):
+                        clipped = ln if len(ln) <= 180 else ln[:177].rstrip() + "..."
+                        if clipped not in snippets:
+                            snippets.append(clipped)
+                        if len(snippets) >= 2:
+                            break
+                if snippets:
+                    break
+            if snippets:
+                evidence.append(
+                    SkillEvidenceItem(
+                        skill=skill,
+                        category=category,  # type: ignore[arg-type]
+                        snippets=snippets,
+                    )
+                )
+    return evidence
+
+
+def _generate_interview_questions(
+    job_title: str,
+    must_missing: list[str],
+    nice_missing: list[str],
+    must_matched: list[str],
+    matched_hard: list[str],
+    bullets: list[str],
+    profile: CandidateProfileSummary,
+) -> list[InterviewQuestion]:
+    """Generate 4-5 specific, immediately usable Thai interview questions for HR / Hiring Manager."""
+    questions: list[InterviewQuestion] = []
+    role_name = job_title.strip() or "ตำแหน่งนี้"
+
+    # 1. Probe critical Must-Have skill gaps first
+    for skill in must_missing[:2]:
+        questions.append(
+            InterviewQuestion(
+                tag="ตรวจทักษะที่ขาด",
+                topic=skill,
+                question=f"ในตำแหน่ง {role_name} ต้องใช้งาน {skill} เป็นหลัก แต่ยังไม่พบในเรซูเม่ คุณเคยมีประสบการณ์หรือทดลองใช้งาน {skill} หรือเครื่องมือใกล้เคียงมาก่อนไหมครับ?",
+                hint=f"ฟังว่ามีพื้นฐานใกล้เคียงและสามารถเรียนรู้ {skill} ได้เร็วแค่ไหนใน 2–4 สัปดาห์แรก",
+            )
+        )
+
+    # 2. Verify quantified impact or concrete project bullets
+    quantified_bullet = next((b for b in bullets if METRIC_RE.search(b)), None)
+    if quantified_bullet:
+        snippet = quantified_bullet[:110].rstrip(".")
+        questions.append(
+            InterviewQuestion(
+                tag="พิสูจน์ผลงานจริง",
+                topic="ผลงานที่วัดผลได้",
+                question=f"จากผลงานที่ระบุว่า \"{snippet}\" อยากให้เล่าปัญหาเริ่มต้น วิธีที่คุณลงมือแก้เอง และวิธีวัดผลลัพธ์ตัวเลขดังกล่าวครับ?",
+                hint="แยกให้ชัดว่าส่วนไหนผู้สมัครลงมือทำเอง vs ส่วนที่ทำร่วมกับทีม",
+            )
+        )
+    elif bullets:
+        snippet = bullets[0][:110].rstrip(".")
+        questions.append(
+            InterviewQuestion(
+                tag="พิสูจน์ผลงานจริง",
+                topic="ประสบการณ์โปรเจกต์",
+                question=f"จากโปรเจกต์หรืองาน \"{snippet}\" อุปสรรคทางเทคนิคที่ยากที่สุดที่เจอคืออะไร และคุณตัดสินใจแก้อย่างไร?",
+                hint="ดูวิธีคิดวิเคราะห์การแก้ปัญหาและความเข้าใจเชิงลึกในงานที่เขียนไว้",
+            )
+        )
+
+    # 3. Deep-dive into core matched technical skills
+    core_matched = must_matched or matched_hard
+    if core_matched:
+        top_skills = ", ".join(core_matched[:3])
+        questions.append(
+            InterviewQuestion(
+                tag="เจาะลึกทักษะหลัก",
+                topic=top_skills,
+                question=f"เห็นว่าคุณมีประสบการณ์ด้าน {top_skills} — ถ้าต้องออกแบบระบบหรือฟีเจอร์ใหม่ตั้งแต่ศูนย์สำหรับ {role_name} จะวางโครงสร้างและดูแลคุณภาพงานอย่างไร?",
+                hint="ตรวจสอบว่าเคยใช้งานจริงในระบบจริงหรือเพียงระดับพื้นฐานจากบทเรียน",
+            )
+        )
+
+    # 4. Probe nice-to-have gap or GitHub/seniority fit
+    if len(questions) < 4 and nice_missing:
+        gap_list = ", ".join(nice_missing[:2])
+        questions.append(
+            InterviewQuestion(
+                tag="ทักษะเสริม",
+                topic=gap_list,
+                question=f"ทีมมีการใช้งาน {gap_list} ด้วย คุณคุ้นเคยกับเครื่องมือกลุ่มนี้มากน้อยแค่ไหน หรือเคยใช้ตัวอื่นที่ทดแทนกันได้ไหม?",
+                hint="ประเมินความยืดหยุ่นและความเร็วในการปรับตัวเข้ากับเครื่องมือของทีม",
+            )
+        )
+
+    # 5. Readiness / collaboration question tailored to seniority
+    if len(questions) < 5:
+        if profile.experience_months < 12:
+            questions.append(
+                InterviewQuestion(
+                    tag="ความพร้อมและการทำงานร่วมกัน",
+                    topic="การเริ่มต้นงานจริง",
+                    question="เวลาเจอโจทย์ใหม่ที่ไม่เคยทำมาก่อน ปกติคุณมีวิธีศึกษา แก้ปัญหา และสื่อสารขอคำแนะนำจากรุ่นพี่ในทีมอย่างไร?",
+                    hint="ดูความพร้อมในการเรียนรู้ การสื่อสาร และการเปิดรับคำแนะนำ",
+                )
+            )
+        else:
+            questions.append(
+                InterviewQuestion(
+                    tag="ความพร้อมและการทำงานร่วมกัน",
+                    topic="การทำงานร่วมกับทีม",
+                    question="เล่าเหตุการณ์ที่คุณต้องประสานงานข้ามทีมหรือเห็นต่างเรื่องแนวทางแก้ไขงาน คุณจัดการอย่างไรให้ทีมเดินต่อได้?",
+                    hint="ประเมินวุฒิภาวะ การสื่อสาร และความรับผิดชอบต่อเป้าหมายร่วม",
+                )
+            )
+
+    return questions[:5]
+
+
+def build_hr_decision(
+    *,
+    raw_text: str,
+    sections: dict[str, str],
+    bullets: list[str],
+    contact: ContactInfo,
+    profile: CandidateProfileSummary,
+    job_title: str,
+    gap: SkillGapResult | None,
+    must_have_skills: list[str],
+    nice_to_have_skills: list[str],
+    min_experience_years: float,
+    overall_score: int,
+    ats_score: int,
+) -> HrDecision:
+    """Synthesize a crisp, 10-second HR screening decision with evidence, flags, and questions."""
+    matched_hard = gap.matched_hard_skills if gap else []
+    missing_hard = gap.missing_hard_skills if gap else []
+    matched_soft = gap.matched_soft_skills if gap else []
+    missing_soft = gap.missing_soft_skills if gap else []
+
+    matched_all_lower = {s.lower() for s in matched_hard + matched_soft}
+    missing_all_lower = {s.lower() for s in missing_hard + missing_soft}
+
+    must_set_lower = {s.lower() for s in must_have_skills}
+    nice_set_lower = {s.lower() for s in nice_to_have_skills}
+
+    # Partition hard skills into Must-Have vs Nice-to-Have
+    must_matched: list[str] = []
+    must_missing: list[str] = []
+    nice_matched: list[str] = []
+    nice_missing: list[str] = []
+
+    if must_have_skills:
+        for s in dict.fromkeys(must_have_skills):
+            if s.lower() in matched_all_lower:
+                must_matched.append(s)
+            else:
+                must_missing.append(s)
+        # Everything else in required hard skills (or explicit nice_to_have) goes to Nice-to-Have
+        explicit_nice = list(dict.fromkeys(nice_to_have_skills))
+        other_hard = [
+            s for s in matched_hard + missing_hard
+            if s.lower() not in must_set_lower and s.lower() not in nice_set_lower
+        ]
+        for s in dict.fromkeys([*explicit_nice, *other_hard]):
+            if s.lower() in matched_all_lower:
+                nice_matched.append(s)
+            elif s.lower() in missing_all_lower or s in explicit_nice:
+                nice_missing.append(s)
+    else:
+        # Backward compatibility when user hasn't marked Must-Have separately: treat all hard skills as primary
+        must_matched = list(matched_hard)
+        must_missing = list(missing_hard)
+
+    # Bonus skills: extra canonical skills found in resume outside criteria
+    criteria_lower = {
+        s.lower()
+        for s in [*matched_hard, *missing_hard, *matched_soft, *missing_soft, *must_have_skills, *nice_to_have_skills]
+    }
+    all_resume_skills = extract_all_resume_skills(raw_text)
+    bonus_skills = [
+        s for s in all_resume_skills
+        if s.lower() not in criteria_lower and s in HARD_SKILL_ALIASES
+    ][:8]
+
+    # Skill evidence snippets
+    evidence = extract_skill_evidence(raw_text, sections, matched_hard, matched_soft)
+
+    # Evaluate HR Verdict
+    must_total = len(must_matched) + len(must_missing)
+    must_ratio = (len(must_matched) / must_total) if must_total > 0 else 1.0
+    exp_years = profile.experience_months / 12.0
+    exp_shortfall = min_experience_years > 0 and (exp_years + 0.25) < min_experience_years
+
+    if must_total > 0:
+        if must_ratio >= 0.75 and overall_score >= 70 and not exp_shortfall:
+            verdict: HrVerdict = "strong_match"
+            verdict_label = "แนะนำสัมภาษณ์"
+        elif must_ratio >= 0.50 and overall_score >= 50:
+            verdict = "consider"
+            verdict_label = "น่าสนใจ"
+        else:
+            verdict = "not_recommended"
+            verdict_label = "ยังไม่ตรงเกณฑ์"
+    else:
+        if overall_score >= 75:
+            verdict = "strong_match"
+            verdict_label = "แนะนำสัมภาษณ์"
+        elif overall_score >= 55:
+            verdict = "consider"
+            verdict_label = "น่าสนใจ"
+        else:
+            verdict = "not_recommended"
+            verdict_label = "ยังไม่ตรงเกณฑ์"
+
+    # Build 1-sentence plain Thai HR summary
+    summary_parts: list[str] = []
+    if must_total > 0:
+        summary_parts.append(f"ตรงทักษะหลัก {len(must_matched)}/{must_total} รายการ")
+    if must_missing:
+        summary_parts.append(f"ยังขาด {', '.join(must_missing[:3])}")
+    if exp_shortfall:
+        summary_parts.append(f"ประสบการณ์ {profile.experience_label} ต่ำกว่าเกณฑ์ {min_experience_years:g} ปี")
+    elif profile.experience_label and profile.experience_label != "ไม่ระบุช่วงเวลา":
+        summary_parts.append(f"ประสบการณ์ {profile.experience_label}")
+    if bonus_skills:
+        summary_parts.append(f"มีทักษะเพิ่มเติม {', '.join(bonus_skills[:3])}")
+    summary = " · ".join(summary_parts) if summary_parts else "ประเมินข้อมูลเบื้องต้นครบถ้วนแล้ว"
+
+    # Build HR Strengths & Red Flags
+    strengths: list[str] = []
+    red_flags: list[str] = []
+
+    if must_total > 0 and len(must_matched) == must_total:
+        strengths.append(f"ตรงทักษะหลักที่ต้องมีครบทั้งหมด {must_total}/{must_total} รายการ")
+    elif must_matched:
+        strengths.append(f"มีทักษะหลักที่ต้องการ {len(must_matched)} รายการ ได้แก่ {', '.join(must_matched[:5])}")
+
+    if nice_matched:
+        strengths.append(f"มีทักษะเสริมตรงเพิ่มอีก {len(nice_matched)} รายการ ได้แก่ {', '.join(nice_matched[:4])}")
+    if bonus_skills:
+        strengths.append(f"มีทักษะเฉพาะทางเพิ่มเติม ได้แก่ {', '.join(bonus_skills[:5])}")
+    if profile.github_url or profile.portfolio_urls:
+        strengths.append("แนบลิงก์ผลงานออนไลน์ สามารถเปิดตรวจสอบผลงานจริงได้ทันที")
+    if profile.gpax:
+        try:
+            if float(profile.gpax) >= 3.25:
+                strengths.append(f"ผลการเรียนโดดเด่น เกรดเฉลี่ย {profile.gpax}")
+        except ValueError:
+            pass
+    quant_count = sum(1 for b in bullets if METRIC_RE.search(b))
+    if quant_count > 0:
+        strengths.append(f"อธิบายผลงานพร้อมตัวเลขวัดผลชัดเจน {quant_count} หัวข้อ")
+
+    if must_missing:
+        red_flags.append(f"ยังขาดทักษะหลัก {len(must_missing)} รายการ ได้แก่ {', '.join(must_missing[:5])}")
+    if exp_shortfall:
+        red_flags.append(
+            f"ประสบการณ์ทำงานที่ระบุ {profile.experience_label} น้อยกว่าเกณฑ์ขั้นต่ำ {min_experience_years:g} ปี"
+        )
+    _, _, _, has_hopping = _extract_experience_summary(raw_text, sections)
+    if has_hopping:
+        red_flags.append("พบประวัติการเปลี่ยนงานระยะสั้นไม่ถึง 9 เดือนหลายครั้ง ควรถามเหตุผลประกอบ")
+    if not contact.email or not contact.phone:
+        red_flags.append("ข้อมูลติดต่ออีเมลหรือเบอร์โทรศัพท์ไม่ครบถ้วน")
+    if ats_score < 50:
+        red_flags.append("โครงสร้างเอกสารอาจอ่านได้ไม่สมบูรณ์ แนะนำเปิดดูไฟล์ต้นฉบับควบคู่")
+
+    if not strengths:
+        strengths.append("มีข้อมูลประวัติพื้นฐานครบถ้วน พร้อมใช้พิจารณาเบื้องต้น")
+
+    interview_questions = _generate_interview_questions(
+        job_title=job_title,
+        must_missing=must_missing,
+        nice_missing=nice_missing,
+        must_matched=must_matched,
+        matched_hard=matched_hard,
+        bullets=bullets,
+        profile=profile,
+    )
+
+    return HrDecision(
+        verdict=verdict,
+        verdict_label=verdict_label,
+        summary=summary,
+        must_have_matched=must_matched,
+        must_have_missing=must_missing,
+        nice_to_have_matched=nice_matched,
+        nice_to_have_missing=nice_missing,
+        bonus_skills=bonus_skills,
+        strengths=strengths[:5],
+        red_flags=red_flags[:5],
+        skill_evidence=evidence,
+        interview_questions=interview_questions,
+    )

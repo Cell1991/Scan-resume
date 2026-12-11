@@ -7,20 +7,15 @@ export default function CriteriaPage() {
   return (
     <>
       <Navbar active="criteria" />
-      <main className="mx-auto box-border max-w-[1240px] px-8 pt-5 pb-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl leading-tight font-bold">ตั้งค่าเกณฑ์</h1>
-            <p className="mt-0.5 text-sm text-[#565B67]">
-              กำหนดตำแหน่งงานและเพิ่ม/ลบ Hard Skill และ Soft Skill ที่ต้องการใช้ตรวจเรซูเม่
-            </p>
-          </div>
+      <main className="mx-auto box-border max-w-[1240px] px-6 pt-7 pb-10 sm:px-8">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">ตั้งค่าเกณฑ์</h1>
           <Link
             href="/"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-dark"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-dark"
           >
             <ArrowLeft className="size-4" aria-hidden />
-            บันทึกและกลับไปหน้าสแกนเรซูเม่
+            กลับไปหน้าสแกน
           </Link>
         </div>
         <CriteriaManager />

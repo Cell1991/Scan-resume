@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: var(--font-plex-thai), system-ui, sans-serif;
+  --font-sans: var(--font-latin), var(--font-thai), system-ui, sans-serif;
 
   --color-ink: #14161c;
   --color-ink-2: #3a3f4b;
@@ -23,6 +23,10 @@
   --color-warn-line: #e8a867;
   --color-bad-bg: #fdecec;
   --color-bad: #b42318;
+}
+
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 @media print {

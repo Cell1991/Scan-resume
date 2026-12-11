@@ -56,6 +56,7 @@ class _ExtractionArtifacts:
     has_broken_encoding: bool = False
     is_scanned_pdf: bool = False
     fonts: list[str] = field(default_factory=list)
+    link_uris: list[str] = field(default_factory=list)
     # 1-based numbers of pages whose text came from OCR instead of the native text layer
     ocr_pages: list[int] = field(default_factory=list)
     ocr_unavailable: bool = False
@@ -83,6 +84,7 @@ def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
     contact_full = extract_contact_info(
         normalized_raw,
         name_hint=artifacts.candidate_name_hint,
+        link_uris=artifacts.link_uris,
     )
     contact_body = extract_contact_info(normalized_body)
     contact_hf = extract_contact_info(normalized_hf)
@@ -417,6 +419,7 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
     has_tables = False
     has_images = False
     font_names: set[str] = set()
+    link_uris: list[str] = []
     candidate_name_hint: str | None = None
     native_char_total = 0
     ocr_pages: list[int] = []
@@ -426,6 +429,11 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
     native_broken_encoding = False
 
     for page_index, page in enumerate(doc):
+        if not force_ocr:
+            for link in page.get_links():
+                uri = link.get("uri")
+                if isinstance(uri, str) and uri.strip() and uri.strip() not in link_uris:
+                    link_uris.append(uri.strip())
         rect = page.rect
         eff_width, eff_height = float(rect.width), float(rect.height)
         blocks = page.get_text("blocks")
@@ -545,6 +553,7 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
         has_broken_encoding=native_broken_encoding or _has_broken_encoding(raw_text),
         is_scanned_pdf=is_scanned_pdf,
         fonts=sorted(font_names),
+        link_uris=link_uris,
         ocr_pages=ocr_pages,
         ocr_unavailable=ocr_unavailable,
         ocr_engine=ocr_engine,
@@ -603,6 +612,13 @@ def _extract_docx(content: bytes) -> _ExtractionArtifacts:
             if run.font and run.font.name:
                 fonts.add(run.font.name)
 
+    link_uris: list[str] = []
+    for rel in doc.part.rels.values():
+        if "hyperlink" in getattr(rel, "reltype", "").lower():
+            target = getattr(rel, "target_ref", None)
+            if isinstance(target, str) and target.strip() and target.strip() not in link_uris:
+                link_uris.append(target.strip())
+
     return _ExtractionArtifacts(
         raw_text=raw_text,
         body_text=body_text,
@@ -614,6 +630,7 @@ def _extract_docx(content: bytes) -> _ExtractionArtifacts:
         has_broken_encoding=_has_broken_encoding(raw_text),
         is_scanned_pdf=False,
         fonts=sorted(fonts),
+        link_uris=link_uris,
     )
 
 
@@ -694,8 +711,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="CONTACT_IN_HEADER_FOOTER",
                 severity="critical",
-                message="พบอีเมลหรือเบอร์โทรศัพท์ถูกวางไว้เฉพาะในส่วนหัวกระดาษ (Header) หรือท้ายกระดาษ (Footer)",
-                recommendation="ระบบ ATS หลายตัวจะข้ามส่วน Header/Footer ทำให้ HR ติดต่อกลับไม่ได้ แนะนำให้ย้ายชื่อ อีเมล และเบอร์โทรมาวางในเนื้อหาหลักด้านบนสุดของหน้าแรกแทน",
+                message="พบอีเมลหรือเบอร์โทรศัพท์ถูกวางไว้เฉพาะในส่วนหัวหรือท้ายกระดาษ",
+                recommendation="ระบบคัดกรองหลายตัวมักข้ามส่วนหัวและท้ายกระดาษ แนะนำให้ตรวจสอบข้อมูลติดต่อจากไฟล์ต้นฉบับควบคู่",
             )
         )
 
@@ -710,8 +727,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="MISSING_CONTACT_INFO",
                 severity="warning",
-                message=f"ระบบตรวจไม่พบข้อมูลติดต่อพื้นฐาน ({', '.join(missing_fields)}) จากข้อความในเรซูเม่",
-                recommendation="ควรระบุอีเมลและเบอร์โทรศัพท์เป็นข้อความปกติไว้ด้านบนสุดของหน้าแรก และหลีกเลี่ยงการใส่ข้อมูลติดต่อเป็นรูปภาพหรือไอคอนเพียงอย่างเดียว",
+                message=f"ตรวจไม่พบข้อมูลติดต่อพื้นฐาน ได้แก่ {', '.join(missing_fields)}",
+                recommendation="ควรตรวจสอบว่าข้อมูลติดต่อไม่ได้ถูกฝังเป็นรูปภาพหรือไอคอนเพียงอย่างเดียว",
             )
         )
 
@@ -721,8 +738,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="MULTI_COLUMN_LAYOUT",
                 severity="warning",
-                message="เรซูเม่จัดหน้าแบบแบ่งหลายคอลัมน์ (เช่น มีแถบด้านข้าง)",
-                recommendation="ระบบ ATS รุ่นเก่ามักอ่านข้อความจากซ้ายไปขวาตลอดแนว ทำให้เนื้อหาคอลัมน์ซ้ายและขวาปนกันจนจับใจความไม่ได้ หากต้องการยื่นผ่านเว็บรับสมัครงานขนาดใหญ่ แนะนำให้ปรับเป็นคอลัมน์เดียว (Single-column) เพื่อความแม่นยำสูงสุด",
+                message="เรซูเม่จัดหน้าแบบแบ่งหลายคอลัมน์หรือมีแถบด้านข้าง",
+                recommendation="ระบบอ่านเอกสารอัตโนมัติบางรุ่นอาจอ่านลำดับข้อความซ้ายและขวาปนกัน การจัดหน้าแบบคอลัมน์เดียวจะช่วยให้ระบบอ่านได้แม่นยำกว่า",
             )
         )
 
@@ -732,8 +749,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="TABLES_DETECTED",
                 severity="warning",
-                message="ตรวจพบการใช้ตาราง (Table) เพื่อจัดวางตำแหน่งข้อความในเอกสาร",
-                recommendation="ตัวดึงข้อมูลของระบบ ATS บางระบบจะอ่านข้อความในตารางสลับช่องหรือข้ามข้อมูลสำคัญ แนะนำให้เปลี่ยนมาใช้ย่อหน้าปกติ การตั้ง Tab หรือรายการแบบ Bullet แทน",
+                message="พบการใช้ตารางในการจัดวางข้อความในเอกสาร",
+                recommendation="ระบบอ่านเอกสารบางระบบอาจอ่านข้อความในตารางสลับช่องหรือข้ามข้อมูลบางส่วน แนะนำให้เปิดดูไฟล์ต้นฉบับควบคู่",
             )
         )
 
@@ -743,8 +760,8 @@ def _build_ats_audit(
             AtsIssue(
                 code="IMAGES_DETECTED",
                 severity="info",
-                message="ตรวจพบรูปภาพ ไอคอน หรือกราฟิกแทรกอยู่ในเอกสาร",
-                recommendation="หากเป็นรูปถ่ายโปรไฟล์สามารถใส่ได้ตามปกติในไทย แต่ควรตรวจสอบให้แน่ใจว่าไม่ได้ซ่อนข้อมูลสำคัญ (เช่น ระดับทักษะที่เป็นแถบดาว/กราฟแท่ง หรือเบอร์โทรที่เป็นรูปไอคอน) ไว้ในรูปภาพ เพราะระบบ ATS จะอ่านค่าเหล่านั้นไม่ออก",
+                message="พบรูปภาพ ไอคอน หรือกราฟิกแทรกอยู่ในเอกสาร",
+                recommendation="รูปถ่ายโปรไฟล์ใช้งานได้ตามปกติ แต่ควรตรวจสอบว่าไม่ได้ใส่ข้อมูลสำคัญอย่างระดับทักษะหรือเบอร์โทรไว้ในรูปกราฟิกเพียงอย่างเดียว",
             )
         )
 

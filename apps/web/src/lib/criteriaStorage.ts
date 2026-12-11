@@ -16,21 +16,31 @@ export const DEFAULT_PROFILES: CriteriaProfile[] = [
     id: "backend-developer",
     jobTitle: "Backend Developer",
     hardSkills: ["Python", "FastAPI", "PostgreSQL", "SQL", "Docker", "REST API", "Git"],
+    mustHaveSkills: ["Python", "SQL", "REST API", "Git"],
     softSkills: ["Problem Solving", "Communication", "Teamwork", "Ownership"],
+    minExperienceYears: 0,
   },
   {
     id: "fullstack-developer",
     jobTitle: "Full-Stack Developer",
     hardSkills: ["TypeScript", "React", "Next.js", "Node.js", "PostgreSQL", "Docker", "Git"],
+    mustHaveSkills: ["TypeScript", "React", "PostgreSQL", "Git"],
     softSkills: ["Teamwork", "Communication", "Problem Solving", "Agile / Scrum"],
+    minExperienceYears: 0,
   },
   {
     id: "data-analyst",
     jobTitle: "Data Analyst",
     hardSkills: ["SQL", "Python", "Excel", "Power BI", "Tableau", "Data Analysis"],
+    mustHaveSkills: ["SQL", "Python", "Data Analysis"],
     softSkills: ["Analytical Thinking", "Communication", "Presentation", "Problem Solving"],
+    minExperienceYears: 0,
   },
 ];
+
+function defaultMustHaveFor(hardSkills: string[]): string[] {
+  return hardSkills.slice(0, Math.min(4, hardSkills.length));
+}
 
 export function loadProfiles(): CriteriaProfile[] {
   if (typeof window === "undefined") return DEFAULT_PROFILES;
@@ -39,12 +49,30 @@ export function loadProfiles(): CriteriaProfile[] {
     if (!raw) return DEFAULT_PROFILES;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_PROFILES;
-    return parsed.map((item, idx) => ({
-      id: typeof item?.id === "string" && item.id ? item.id : `custom-${idx}`,
-      jobTitle: typeof item?.jobTitle === "string" && item.jobTitle.trim() ? item.jobTitle : "ตำแหน่งใหม่",
-      hardSkills: Array.isArray(item?.hardSkills) ? item.hardSkills : [],
-      softSkills: Array.isArray(item?.softSkills) ? item.softSkills : [],
-    }));
+    return parsed.map((item, idx) => {
+      const hardSkills: string[] = Array.isArray(item?.hardSkills) ? item.hardSkills : [];
+      const softSkills: string[] = Array.isArray(item?.softSkills) ? item.softSkills : [];
+      const rawMust = Array.isArray(item?.mustHaveSkills)
+        ? item.mustHaveSkills.filter((s: unknown) => typeof s === "string")
+        : defaultMustHaveFor(hardSkills);
+      // Keep only mustHaveSkills that still exist in hardSkills
+      const hardSet = new Set(hardSkills.map((s) => s.toLowerCase()));
+      const mustHaveSkills = rawMust.filter((s: string) => hardSet.has(s.toLowerCase()));
+      return {
+        id: typeof item?.id === "string" && item.id ? item.id : `custom-${idx}`,
+        jobTitle:
+          typeof item?.jobTitle === "string" && item.jobTitle.trim()
+            ? item.jobTitle
+            : "ตำแหน่งใหม่",
+        hardSkills,
+        softSkills,
+        mustHaveSkills,
+        minExperienceYears:
+          typeof item?.minExperienceYears === "number" && item.minExperienceYears >= 0
+            ? item.minExperienceYears
+            : 0,
+      };
+    });
   } catch {
     return DEFAULT_PROFILES;
   }
@@ -85,6 +113,8 @@ export function resetAllProfiles(): {
     ...p,
     hardSkills: [...p.hardSkills],
     softSkills: [...p.softSkills],
+    mustHaveSkills: [...p.mustHaveSkills],
+    minExperienceYears: p.minExperienceYears,
   }));
   saveProfiles(fresh);
   saveActiveProfileId(fresh[0].id);

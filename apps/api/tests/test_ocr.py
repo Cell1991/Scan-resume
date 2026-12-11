@@ -115,8 +115,9 @@ def test_scan_endpoint_reports_ocr_source():
     )
     assert resp.status_code == 200
     body = resp.json()
+    assert body["ocrEngine"] is not None
+    assert body["ocrConfidence"] is None or body["ocrConfidence"] >= 0.85
     info = {row["label"]: row["value"] for row in body["info"]}
-    assert info["วิธีอ่านข้อความ"] == "OCR (อ่านจากภาพ)"
     assert info["อีเมล"] == "somchai@example.com"
     assert body["score"] >= 70
 

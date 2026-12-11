@@ -28,11 +28,21 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             filename TEXT NOT NULL,
             score INTEGER NOT NULL,
             ats_passed INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'new',
+            notes TEXT NOT NULL DEFAULT '',
             report_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
         """
     )
+    # Safe additive migration for pre-existing databases
+    existing_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(scan_records)").fetchall()
+    }
+    if "status" not in existing_cols:
+        conn.execute("ALTER TABLE scan_records ADD COLUMN status TEXT NOT NULL DEFAULT 'new'")
+    if "notes" not in existing_cols:
+        conn.execute("ALTER TABLE scan_records ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_scan_records_created_at ON scan_records(created_at DESC)"
     )
@@ -79,8 +89,8 @@ def save_scan_record(
         conn.execute(
             """
             INSERT INTO scan_records
-                (id, candidate_name, email, job_title, filename, score, ats_passed, report_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, candidate_name, email, job_title, filename, score, ats_passed, status, notes, report_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -90,6 +100,8 @@ def save_scan_record(
                 filename,
                 int(payload.report.score),
                 1 if payload.report.atsPassed else 0,
+                payload.status,
+                payload.notes.strip(),
                 payload.report.model_dump_json(),
                 created_at,
             ),
@@ -104,6 +116,8 @@ def save_scan_record(
         filename=filename,
         score=payload.report.score,
         atsPassed=payload.report.atsPassed,
+        status=payload.status,
+        notes=payload.notes.strip(),
         created_at=created_at,
     )
 
@@ -111,6 +125,7 @@ def save_scan_record(
 def list_scan_records(
     query: str = "",
     job_title: str = "",
+    status_filter: str = "",
     limit: int = 100,
     db_path: str | None = None,
 ) -> list[ScanHistorySummary]:
@@ -121,18 +136,23 @@ def list_scan_records(
     if q:
         like = f"%{q}%"
         clauses.append(
-            "(LOWER(candidate_name) LIKE ? OR LOWER(email) LIKE ? OR LOWER(filename) LIKE ? OR LOWER(job_title) LIKE ?)"
+            "(LOWER(candidate_name) LIKE ? OR LOWER(email) LIKE ? OR LOWER(filename) LIKE ? OR LOWER(job_title) LIKE ? OR LOWER(notes) LIKE ?)"
         )
-        params.extend([like, like, like, like])
+        params.extend([like, like, like, like, like])
 
     jt = job_title.strip()
     if jt:
         clauses.append("job_title = ?")
         params.append(jt)
 
+    st = status_filter.strip()
+    if st:
+        clauses.append("status = ?")
+        params.append(st)
+
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     sql = f"""
-        SELECT id, candidate_name, email, job_title, filename, score, ats_passed, created_at
+        SELECT id, candidate_name, email, job_title, filename, score, ats_passed, status, notes, created_at
         FROM scan_records
         {where_sql}
         ORDER BY created_at DESC
@@ -152,6 +172,8 @@ def list_scan_records(
             filename=row["filename"],
             score=int(row["score"]),
             atsPassed=bool(row["ats_passed"]),
+            status=row["status"] or "new",
+            notes=row["notes"] or "",
             created_at=row["created_at"],
         )
         for row in rows
@@ -180,8 +202,52 @@ def get_scan_record(
         filename=row["filename"],
         score=int(row["score"]),
         atsPassed=bool(row["ats_passed"]),
+        status=row["status"] or "new",
+        notes=row["notes"] or "",
         created_at=row["created_at"],
         report=report,
+    )
+
+
+def update_scan_record(
+    scan_id: str,
+    status: str | None = None,
+    notes: str | None = None,
+    db_path: str | None = None,
+) -> ScanHistorySummary | None:
+    updates: list[str] = []
+    params: list[object] = []
+    if status is not None:
+        updates.append("status = ?")
+        params.append(status)
+    if notes is not None:
+        updates.append("notes = ?")
+        params.append(notes.strip())
+
+    with _get_conn(db_path) as conn:
+        if updates:
+            params.append(scan_id)
+            conn.execute(f"UPDATE scan_records SET {', '.join(updates)} WHERE id = ?", params)
+            conn.commit()
+        row = conn.execute(
+            "SELECT id, candidate_name, email, job_title, filename, score, ats_passed, status, notes, created_at "
+            "FROM scan_records WHERE id = ?",
+            (scan_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+    return ScanHistorySummary(
+        id=row["id"],
+        candidate_name=row["candidate_name"],
+        email=row["email"],
+        job_title=row["job_title"],
+        filename=row["filename"],
+        score=int(row["score"]),
+        atsPassed=bool(row["ats_passed"]),
+        status=row["status"] or "new",
+        notes=row["notes"] or "",
+        created_at=row["created_at"],
     )
 
 

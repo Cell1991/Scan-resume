@@ -121,16 +121,15 @@ def generate_deterministic_critique(
     quantification_tips: list[str] = []
     if not bullets:
         quantification_tips.append(
-            "ในส่วนประสบการณ์หรือโปรเจกต์ แนะนำให้เขียนเป็นข้อย่อย (Bullet points) แบบกระชับพร้อมตัวเลขวัดผล เช่น "
-            "\"พัฒนาหน้าเว็บด้วย React และปรับปรุงความเร็วการโหลดหน้าเพจลง 35%\" เพื่อช่วยให้ HR เห็นภาพผลงานชัดเจนขึ้น"
+            "ในส่วนประสบการณ์หรือโปรเจกต์ ยังไม่พบการสรุปเป็นรายการข้อย่อยพร้อมตัวเลขวัดผล สามารถถามรายละเอียดผลลัพธ์จริงเพิ่มเติมได้ในการสัมภาษณ์"
         )
     elif impact.quantified_count == 0:
         quantification_tips.append(
-            "ยังไม่พบตัวเลขชี้วัดผลลัพธ์ในข้อย่อย ลองเติมข้อมูลเชิงปริมาณ เช่น เปอร์เซ็นต์ที่เร็วขึ้น, จำนวนผู้ใช้งาน, หรือระยะเวลาที่ลดลง (สูตร Google XYZ: ทำอะไร + ได้ผลเท่าไร + ด้วยวิธีไหน)"
+            "ยังไม่พบตัวเลขชี้วัดผลลัพธ์ในรายละเอียดผลงาน เช่น เปอร์เซ็นต์ที่เร็วขึ้น จำนวนผู้ใช้งาน หรือระยะเวลาที่ลดลง ควรถามเพิ่มเติมว่าผลงานแต่ละชิ้นสร้างผลลัพธ์จริงเท่าไร"
         )
     for ex in unquantified_examples:
         quantification_tips.append(
-            f"ในข้อ \"{ex}...\" ลองระบุผลลัพธ์ที่เป็นตัวเลขเพิ่มเติม (เช่น รองรับผู้ใช้กี่คน หรือลดขั้นตอนงานได้กี่เปอร์เซ็นต์)"
+            f"ในหัวข้อ \"{ex}...\" ยังไม่ระบุตัวเลขวัดผลลัพธ์ เช่น จำนวนผู้ใช้งานหรือประสิทธิภาพที่เพิ่มขึ้น"
         )
 
     strengths: list[str] = []
@@ -138,28 +137,28 @@ def generate_deterministic_critique(
 
     if impact.quantified_count > 0:
         strengths.append(
-            f"มีการระบุผลลัพธ์เชิงตัวเลขชัดเจน ({impact.quantified_count} หัวข้อ) ช่วยให้ HR เห็นความคุ้มค่าได้เร็ว"
+            f"ระบุผลลัพธ์เชิงตัวเลขชัดเจน {impact.quantified_count} หัวข้อ ช่วยให้ประเมินขอบเขตผลงานได้เร็ว"
         )
     if impact.strong_verb_count >= 2:
         strengths.append(
-            f"ขึ้นต้นประโยคด้วย Action Verbs ที่ทรงพลัง ({impact.strong_verb_count} หัวข้อ)"
+            f"ใช้คำกริยาเชิงรุกอธิบายผลงานชัดเจน {impact.strong_verb_count} หัวข้อ"
         )
     if not missing_sections:
-        strengths.append("โครงสร้างหัวข้อมาตรฐานครบถ้วน (Experience, Education, Skills)")
+        strengths.append("มีหัวข้อประวัติพื้นฐานครบถ้วน ทั้งประสบการณ์ การศึกษา และทักษะ")
 
     if job_description.strip():
         gap = compute_ats_match(resume_text, job_description)
         if gap.matched_hard_skills:
             strengths.append(
-                f"ทักษะเทคนิคตรงตามเกณฑ์ {len(gap.matched_hard_skills)} รายการ: {', '.join(gap.matched_hard_skills[:6])}"
+                f"มีทักษะเฉพาะทางตรงตามเกณฑ์ {len(gap.matched_hard_skills)} รายการ: {', '.join(gap.matched_hard_skills[:6])}"
             )
         if gap.missing_hard_skills:
             weaknesses.append(
-                f"ยังขาด Hard Skills สำคัญตามเกณฑ์: {', '.join(gap.missing_hard_skills[:6])}"
+                f"ยังขาดทักษะเฉพาะทางที่สำคัญตามเกณฑ์: {', '.join(gap.missing_hard_skills[:6])}"
             )
         if gap.missing_soft_skills:
             weaknesses.append(
-                f"ยังไม่พบคีย์เวิร์ดด้าน Soft Skills: {', '.join(gap.missing_soft_skills[:4])}"
+                f"ยังไม่พบข้อมูลด้านทักษะการทำงาน: {', '.join(gap.missing_soft_skills[:4])}"
             )
 
     if weak_suggestions:
