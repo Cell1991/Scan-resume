@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { Navbar } from "@/components/Navbar";
 import { ResumeScanner } from "@/components/scanner";
+
+export const metadata: Metadata = {
+  title: "สแกนเรซูเม่",
+};
 
 export default function HomePage() {
   return (

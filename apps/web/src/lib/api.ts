@@ -1,8 +1,14 @@
 import type {
   BatchScanResponse,
   CandidateStatus,
+  CompanyCatalogSyncResponse,
+  CompanyCriteriaListResponse,
+  CompanyCriteriaProfileApi,
+  CompanyCriteriaUpsertPayload,
   CritiqueResult,
+  JdTextExtractResponse,
   ParsedResume,
+  RecommendJobsResponse,
   ScanHistoryDetail,
   ScanHistorySummary,
   ScanReport,
@@ -190,6 +196,140 @@ export async function extractJdFromUrl(url: string): Promise<{
     throw new Error(await extractApiError(res, "ไม่สามารถดึงข้อมูลจาก URL ได้"));
   }
   return res.json();
+}
+
+export async function extractJdFromText(
+  text: string
+): Promise<JdTextExtractResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/jd/extract-text`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถสกัดเกณฑ์จากข้อความได้"));
+  }
+  return res.json();
+}
+
+const recommendCache = new Map<string, RecommendJobsResponse>();
+
+export function clearRecommendJobsCache(): void {
+  recommendCache.clear();
+}
+
+export async function recommendJobsFromText(
+  resumeText: string,
+  limit = 4,
+  excludeTitle = "",
+  bypassMemoryCache = false,
+  atsScore?: number
+): Promise<RecommendJobsResponse> {
+  const key = `${limit}:${excludeTitle.trim().toLowerCase()}:${atsScore ?? "na"}:${resumeText.slice(0, 400)}`;
+  if (!bypassMemoryCache) {
+    const cached = recommendCache.get(key);
+    if (cached) return cached;
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/ai/recommend-jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      resume_text: resumeText,
+      limit,
+      exclude_title: excludeTitle,
+      ...(typeof atsScore === "number" ? { ats_score: atsScore } : {}),
+    }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) {
+    return { available: false, total_catalog_jobs: 0, items: [] };
+  }
+  const data = (await res.json()) as RecommendJobsResponse;
+  // Cache in memory only when settled (or if UAT background upgrade isn't pending)
+  if (data.available && data.items.length > 0 && !data.uat_pending) {
+    recommendCache.set(key, data);
+  }
+  return data;
+}
+
+export async function fetchCompanyCriteria(
+  q = "",
+  limit = 1000
+): Promise<CompanyCriteriaListResponse> {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set("q", q.trim());
+  params.set("limit", String(limit));
+  const res = await fetch(`${API_BASE_URL}/api/criteria?${params.toString()}`, {
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถดึงรายชื่อตำแหน่งงานของบริษัทได้"));
+  }
+  return res.json();
+}
+
+export async function syncCompanyCriteria(): Promise<CompanyCatalogSyncResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/criteria/sync`, {
+    method: "POST",
+    signal: AbortSignal.timeout(35_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถซิงก์ตำแหน่งงานจากระบบบริษัทได้"));
+  }
+  clearRecommendJobsCache();
+  return res.json();
+}
+
+export async function createCompanyCriteria(
+  payload: CompanyCriteriaUpsertPayload
+): Promise<CompanyCriteriaProfileApi> {
+  const res = await fetch(`${API_BASE_URL}/api/criteria`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถเพิ่มตำแหน่งงานได้"));
+  }
+  clearRecommendJobsCache();
+  return res.json();
+}
+
+export async function updateCompanyCriteria(
+  profileId: string,
+  payload: CompanyCriteriaUpsertPayload
+): Promise<CompanyCriteriaProfileApi> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/criteria/${encodeURIComponent(profileId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถบันทึกเกณฑ์ตำแหน่งงานได้"));
+  }
+  clearRecommendJobsCache();
+  return res.json();
+}
+
+export async function deleteCompanyCriteria(profileId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/criteria/${encodeURIComponent(profileId)}`,
+    {
+      method: "DELETE",
+      signal: AbortSignal.timeout(10_000),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "ไม่สามารถลบตำแหน่งงานได้"));
+  }
+  clearRecommendJobsCache();
 }
 
 export async function parseResumeFile(file: File): Promise<ParsedResume> {

@@ -13,8 +13,11 @@ import {
   reevaluateScanReport,
   updateScanHistoryStatus,
 } from "@/lib/api";
-import { loadProfiles } from "@/lib/criteriaStorage";
-import { criteriaToJobDescription, splitMustAndNice } from "@/lib/mockCriteria";
+import {
+  criteriaToJobDescription,
+  fetchAndCacheCompanyProfiles,
+  splitMustAndNice,
+} from "@/lib/criteriaStorage";
 import type {
   CandidateStatus,
   ScanHistoryDetail,
@@ -92,12 +95,19 @@ export function ScanHistoryView() {
   const [noteDraft, setNoteDraft] = useState(() => detail?.notes ?? "");
   const [savingMeta, setSavingMeta] = useState(false);
   const [savedMetaFlash, setSavedMetaFlash] = useState(false);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+  const lastAnchorIdRef = useRef<string | null>(null);
   const initialMountRef = useRef(true);
+
+  const activeMultiIds = multiSelectedIds.filter((id) =>
+    items.some((item) => item.id === id)
+  );
+  const multiSet = new Set(activeMultiIds);
 
   const syncWithLatestCriteria = useCallback(
     async (record: ScanHistoryDetail): Promise<ScanHistoryDetail> => {
       if (!record.report?.extractedText) return record;
-      const profiles = loadProfiles();
+      const { profiles } = await fetchAndCacheCompanyProfiles();
       const matchedProfile = profiles.find(
         (p) => p.jobTitle.trim().toLowerCase() === record.job_title.trim().toLowerCase()
       );
@@ -221,22 +231,192 @@ export function ScanHistoryView() {
     };
   }, [selectedId, syncWithLatestCriteria]);
 
+  const handleDeleteIds = useCallback(
+    async (idsToDelete: string[]) => {
+      const uniqueIds = Array.from(new Set(idsToDelete));
+      if (uniqueIds.length === 0) return;
+      try {
+        await Promise.all(uniqueIds.map((id) => deleteScanHistory(id)));
+        const deleteSet = new Set(uniqueIds);
+        for (const id of uniqueIds) {
+          historyCache.details.delete(id);
+        }
+        const next = items.filter((item) => !deleteSet.has(item.id));
+        setItems(next);
+        setMultiSelectedIds((prev) => prev.filter((id) => !deleteSet.has(id)));
+        if (!query && !statusFilter) historyCache.items = next;
+        if (selectedId && deleteSet.has(selectedId)) {
+          const nextId = next[0]?.id ?? null;
+          setSelectedId(nextId);
+          historyCache.selectedId = nextId;
+        }
+      } catch (err) {
+        setListError(err instanceof Error ? err.message : "ไม่สามารถลบรายการได้");
+      }
+    },
+    [items, query, statusFilter, selectedId]
+  );
+
+  function selectContiguousRange(targetId: string): boolean {
+    const anchor = lastAnchorIdRef.current ?? selectedId ?? items[0]?.id;
+    const startIdx = items.findIndex((item) => item.id === anchor);
+    const endIdx = items.findIndex((item) => item.id === targetId);
+    if (startIdx !== -1 && endIdx !== -1) {
+      const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+      setMultiSelectedIds(items.slice(lo, hi + 1).map((item) => item.id));
+      setSelectedId(targetId);
+      return true;
+    }
+    return false;
+  }
+
+  function handleCardClick(e: React.MouseEvent, itemId: string) {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setMultiSelectedIds((prev) => {
+        const clean = prev.filter((id) => items.some((it) => it.id === id));
+        if (clean.includes(itemId)) {
+          return clean.filter((id) => id !== itemId);
+        }
+        if (clean.length === 0 && selectedId && selectedId !== itemId) {
+          return [selectedId, itemId];
+        }
+        return [...clean, itemId];
+      });
+      lastAnchorIdRef.current = itemId;
+      setSelectedId(itemId);
+      return;
+    }
+
+    if (e.shiftKey) {
+      e.preventDefault();
+      if (selectContiguousRange(itemId)) return;
+    }
+
+    if (activeMultiIds.length > 0) {
+      setMultiSelectedIds([]);
+    }
+    lastAnchorIdRef.current = itemId;
+    setSelectedId(itemId);
+  }
+
+  function toggleCheckbox(itemId: string, shiftKey = false) {
+    if (shiftKey && selectContiguousRange(itemId)) {
+      return;
+    }
+    setMultiSelectedIds((prev) => {
+      const clean = prev.filter((id) => items.some((it) => it.id === id));
+      return clean.includes(itemId)
+        ? clean.filter((id) => id !== itemId)
+        : [...clean, itemId];
+    });
+    lastAnchorIdRef.current = itemId;
+  }
+
+  useEffect(() => {
+    if (items.length < 1) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isEditingOrModal = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable ||
+            target.closest('[role="dialog"]'))
+      );
+
+      if (e.key === "Escape" && activeMultiIds.length > 0) {
+        setMultiSelectedIds([]);
+        return;
+      }
+
+      const isSelectAll =
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        (e.code === "KeyA" || e.key.toLowerCase() === "a" || e.key === "ฟ");
+      if (isSelectAll && items.length >= 2) {
+        if (isEditingOrModal) return;
+        e.preventDefault();
+        e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+        setMultiSelectedIds((prev) => {
+          const clean = prev.filter((id) => items.some((it) => it.id === id));
+          return clean.length === items.length
+            ? []
+            : items.map((it) => it.id);
+        });
+        return;
+      }
+
+      if (
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        items.length >= 2 &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp")
+      ) {
+        if (isEditingOrModal) return;
+        e.preventDefault();
+        const currId = selectedId ?? items[0]?.id;
+        const currIdx = items.findIndex((it) => it.id === currId);
+        if (currIdx === -1) return;
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? Math.min(items.length - 1, currIdx + 1)
+            : Math.max(0, currIdx - 1);
+        const nextItem = items[nextIdx];
+        if (!nextItem) return;
+        if (!lastAnchorIdRef.current) {
+          lastAnchorIdRef.current = currId;
+        }
+        const anchorIdx = items.findIndex(
+          (it) => it.id === lastAnchorIdRef.current
+        );
+        const start = anchorIdx === -1 ? currIdx : anchorIdx;
+        const [lo, hi] = start <= nextIdx ? [start, nextIdx] : [nextIdx, start];
+        setMultiSelectedIds(items.slice(lo, hi + 1).map((it) => it.id));
+        setSelectedId(nextItem.id);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [items, activeMultiIds.length, selectedId]);
+
   async function handleStatusChange(nextStatus: CandidateStatus) {
     if (!detail) return;
+    const targetIds =
+      activeMultiIds.length >= 2 && multiSet.has(detail.id)
+        ? activeMultiIds
+        : [detail.id];
     setSavingMeta(true);
     try {
-      const updated = await updateScanHistoryStatus(detail.id, {
-        status: nextStatus,
-      });
+      const updatedRows = await Promise.all(
+        targetIds.map((id) => updateScanHistoryStatus(id, { status: nextStatus }))
+      );
+      const updatedMap = new Map(updatedRows.map((u) => [u.id, u]));
+
       setDetail((prev) => {
-        const next = prev ? { ...prev, status: updated.status } : prev;
-        if (next) historyCache.details.set(detail.id, next);
+        if (!prev) return prev;
+        const upd = updatedMap.get(prev.id);
+        const next = upd ? { ...prev, status: upd.status } : prev;
+        if (next) historyCache.details.set(prev.id, next);
         return next;
       });
+      for (const id of targetIds) {
+        const cached = historyCache.details.get(id);
+        const upd = updatedMap.get(id);
+        if (cached && upd) {
+          historyCache.details.set(id, { ...cached, status: upd.status });
+        }
+      }
+
       setItems((prev) => {
-        const mapped = prev.map((it) =>
-          it.id === updated.id ? { ...it, status: updated.status } : it
-        );
+        const mapped = prev.map((it) => {
+          const upd = updatedMap.get(it.id);
+          return upd ? { ...it, status: upd.status } : it;
+        });
         const filtered = statusFilter
           ? mapped.filter((it) => it.status === statusFilter)
           : mapped;
@@ -282,23 +462,18 @@ export function ScanHistoryView() {
   }
 
   async function handleDelete(id: string) {
-    try {
-      await deleteScanHistory(id);
-      historyCache.details.delete(id);
-      const next = items.filter((item) => item.id !== id);
-      setItems(next);
-      if (!query && !statusFilter) historyCache.items = next;
-      if (selectedId === id) {
-        const nextId = next[0]?.id ?? null;
-        setSelectedId(nextId);
-        historyCache.selectedId = nextId;
-      }
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "ไม่สามารถลบรายการได้");
+    if (activeMultiIds.length >= 2 && multiSet.has(id)) {
+      await handleDeleteIds(activeMultiIds);
+    } else {
+      await handleDeleteIds([id]);
     }
   }
 
   function handleExportCsv() {
+    const sourceItems =
+      activeMultiIds.length >= 2
+        ? items.filter((it) => multiSet.has(it.id))
+        : items;
     const headers = [
       "ชื่อผู้สมัคร",
       "อีเมล",
@@ -309,7 +484,7 @@ export function ScanHistoryView() {
       "ไฟล์",
       "วันที่บันทึก",
     ];
-    const rows = items.map((it) => [
+    const rows = sourceItems.map((it) => [
       it.candidate_name,
       it.email,
       it.job_title,
@@ -400,25 +575,56 @@ export function ScanHistoryView() {
           <div className="flex max-h-[66vh] flex-col gap-2 overflow-y-auto p-1">
             {items.map((item) => {
               const selected = item.id === selectedId;
+              const isMultiChecked = multiSet.has(item.id);
+              const highlighted =
+                isMultiChecked || (activeMultiIds.length === 0 && selected);
               const stMeta = STATUS_META[item.status] ?? STATUS_META.new;
               return (
                 <div
                   key={item.id}
-                  className={`group flex items-start justify-between gap-2 rounded-xl p-3 transition-all ${
-                    selected
+                  onClick={(e) => handleCardClick(e, item.id)}
+                  role="button"
+                  tabIndex={0}
+                  aria-current={selected ? "true" : undefined}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(item.id);
+                    }
+                  }}
+                  className={`group flex cursor-pointer select-none items-start justify-between gap-2 rounded-xl p-3 transition-all outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+                    highlighted
                       ? "bg-[#EDF2FF] ring-1.5 ring-accent/45 shadow-[0_2px_10px_rgba(35,71,200,0.08)]"
                       : "bg-page/45 ring-1 ring-black/[0.05] hover:bg-page/80"
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(item.id)}
-                    className="min-w-0 flex-1 cursor-pointer text-left outline-none"
-                  >
+                  {items.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleCheckbox(item.id, e.shiftKey);
+                      }}
+                      aria-label={`เลือก ${item.candidate_name}`}
+                      aria-pressed={isMultiChecked}
+                      className={`mt-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border transition-all ${
+                        isMultiChecked
+                          ? "border-accent bg-accent text-white opacity-100"
+                          : activeMultiIds.length > 0
+                          ? "border-black/25 bg-white opacity-100 hover:border-accent"
+                          : "border-black/20 bg-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:border-accent"
+                      }`}
+                    >
+                      {isMultiChecked && (
+                        <Check className="size-3" strokeWidth={2.5} aria-hidden />
+                      )}
+                    </button>
+                  )}
+                  <div className="min-w-0 flex-1 text-left">
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={`truncate text-sm font-semibold ${
-                          selected ? "text-accent-dark" : "text-ink"
+                          highlighted ? "text-accent-dark" : "text-ink"
                         }`}
                       >
                         {item.candidate_name}
@@ -426,7 +632,7 @@ export function ScanHistoryView() {
                       <span
                         className={`shrink-0 rounded-lg px-2 py-0.5 text-xs font-bold tabular-nums ${scoreChipClass(
                           item.score,
-                          selected
+                          highlighted
                         )}`}
                       >
                         {item.score}
@@ -446,11 +652,18 @@ export function ScanHistoryView() {
                     <div className="mt-0.5 truncate text-[11px] text-muted">
                       {formatDate(item.created_at)}
                     </div>
-                  </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleDelete(item.id)}
-                    aria-label={`ลบ ${item.candidate_name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDelete(item.id);
+                    }}
+                    aria-label={
+                      isMultiChecked && activeMultiIds.length >= 2
+                        ? `ลบที่เลือก ${activeMultiIds.length} รายการ`
+                        : `ลบ ${item.candidate_name}`
+                    }
                     className="shrink-0 cursor-pointer rounded-md p-1 text-muted opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-black/5 hover:text-bad"
                   >
                     <Trash2 className="size-3.5" aria-hidden />

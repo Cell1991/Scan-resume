@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { Navbar } from "@/components/Navbar";
 import { ScanHistoryView } from "@/components/history/ScanHistoryView";
+
+export const metadata: Metadata = {
+  title: "ประวัติ",
+};
 
 export default function HistoryPage() {
   return (

@@ -1,7 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { CriteriaManager } from "@/components/criteria/CriteriaManager";
+
+export const metadata: Metadata = {
+  title: "ตั้งค่าเกณฑ์",
+};
 
 export default function CriteriaPage() {
   return (

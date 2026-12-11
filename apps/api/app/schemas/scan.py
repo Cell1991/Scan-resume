@@ -203,6 +203,13 @@ class ScanReport(BaseModel):
     ocrEngine: str | None = None
     ocrConfidence: float | None = None
 
+    # Score source transparency (real UAT AI score vs local custom criteria score)
+    scoreSource: Literal["uat_ai", "local"] = "local"
+    uatScorePending: bool = False
+    uatScoreDetails: dict[str, float] = Field(default_factory=dict)
+    uatTotalScore: float | None = None
+    uatFullScore: float | None = None
+
 
 class BatchScanItem(BaseModel):
     rank: int | None = None
@@ -307,3 +314,87 @@ class ScanHistorySummary(BaseModel):
 
 class ScanHistoryDetail(ScanHistorySummary):
     report: ScanReport
+
+
+class JdTextExtractRequest(BaseModel):
+    text: str
+
+
+class JdEntityDetail(BaseModel):
+    entity: str
+    entity_description: list[str] = Field(default_factory=list)
+    weight: int = 3
+
+
+class JdTextExtractResponse(BaseModel):
+    source: Literal["uat_ai", "local"] = "local"
+    position: str = ""
+    extracted_hard_skills: list[str] = Field(default_factory=list)
+    must_have_skills: list[str] = Field(default_factory=list)
+    extracted_soft_skills: list[str] = Field(default_factory=list)
+    min_experience_years: float = 0.0
+    details: list[JdEntityDetail] = Field(default_factory=list)
+
+
+class RecommendJobsRequest(BaseModel):
+    resume_text: str
+    limit: int = Field(default=4, ge=1, le=10)
+    exclude_title: str = ""
+    ats_score: int | None = Field(default=None, ge=0, le=100)
+
+
+class RecommendedJobItem(BaseModel):
+    job_id: str = ""
+    position: str
+    final_score: float = 0.0
+    total_score: float = 0.0
+    full_score: float = 0.0
+    score_details: dict[str, float] = Field(default_factory=dict)
+    matched_preview: str = ""
+    must_summary: str = ""
+
+
+class RecommendJobsResponse(BaseModel):
+    available: bool = True
+    source: Literal["local_fast", "uat_ai_cached", "uat_ai_live"] = "local_fast"
+    uat_pending: bool = False
+    total_catalog_jobs: int = 0
+    items: list[RecommendedJobItem] = Field(default_factory=list)
+
+
+class CompanyCriteriaProfile(BaseModel):
+    id: str
+    uatJobId: str = ""
+    jobTitle: str
+    category: str = "อื่นๆ"
+    hardSkills: list[str] = Field(default_factory=list)
+    mustHaveSkills: list[str] = Field(default_factory=list)
+    softSkills: list[str] = Field(default_factory=list)
+    minExperienceYears: float = 0.0
+    categories: list[str] = Field(default_factory=list)
+    source: str = "uat"
+    isCustom: bool = False
+
+
+class CompanyCriteriaUpsertRequest(BaseModel):
+    id: str | None = None
+    jobTitle: str
+    category: str = ""
+    hardSkills: list[str] = Field(default_factory=list)
+    mustHaveSkills: list[str] = Field(default_factory=list)
+    softSkills: list[str] = Field(default_factory=list)
+    minExperienceYears: float = 0.0
+
+
+class CompanyCriteriaListResponse(BaseModel):
+    count: int
+    uat_raw_total: int = 0
+    last_synced_at: str | None = None
+    profiles: list[CompanyCriteriaProfile] = Field(default_factory=list)
+
+
+class CompanyCatalogSyncResponse(BaseModel):
+    synced_unique_jobs: int
+    total_catalog_jobs: int
+    uat_raw_total: int
+    last_synced_at: str

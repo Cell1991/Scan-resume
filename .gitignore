@@ -7,6 +7,9 @@ Thumbs.db
 .env.local
 .env.*.local
 
+# Test fixtures
+test_resumes/
+
 # Node / Next.js
 node_modules/
 apps/web/.next/

@@ -117,6 +117,11 @@ export interface ScanReport {
   extractedText?: string | null;
   ocrEngine?: string | null;
   ocrConfidence?: number | null;
+  scoreSource?: "uat_ai" | "local";
+  uatScorePending?: boolean;
+  uatScoreDetails?: Record<string, number>;
+  uatTotalScore?: number | null;
+  uatFullScore?: number | null;
 }
 
 export interface BatchScanItem {
@@ -161,4 +166,70 @@ export interface ScanHistorySummary {
 
 export interface ScanHistoryDetail extends ScanHistorySummary {
   report: ScanReport;
+}
+
+export interface JdTextExtractResponse {
+  source: "uat_ai" | "local";
+  position: string;
+  extracted_hard_skills: string[];
+  must_have_skills: string[];
+  extracted_soft_skills: string[];
+  min_experience_years: number;
+}
+
+export interface RecommendedJobItem {
+  job_id: string;
+  position: string;
+  final_score: number;
+  total_score: number;
+  full_score: number;
+  score_details: Record<string, number>;
+  matched_preview?: string;
+  must_summary?: string;
+}
+
+export interface RecommendJobsResponse {
+  available: boolean;
+  source?: "local_fast" | "uat_ai_cached" | "uat_ai_live";
+  uat_pending?: boolean;
+  total_catalog_jobs: number;
+  items: RecommendedJobItem[];
+}
+
+export interface CompanyCriteriaProfileApi {
+  id: string;
+  uatJobId: string;
+  jobTitle: string;
+  category: string;
+  hardSkills: string[];
+  mustHaveSkills: string[];
+  softSkills: string[];
+  minExperienceYears: number;
+  categories: string[];
+  source: "uat" | "custom";
+  isCustom: boolean;
+}
+
+export interface CompanyCriteriaListResponse {
+  count: number;
+  uat_raw_total: number;
+  last_synced_at: string | null;
+  profiles: CompanyCriteriaProfileApi[];
+}
+
+export interface CompanyCatalogSyncResponse {
+  synced_unique_jobs: number;
+  total_catalog_jobs: number;
+  uat_raw_total: number;
+  last_synced_at: string;
+}
+
+export interface CompanyCriteriaUpsertPayload {
+  id?: string;
+  jobTitle: string;
+  category?: string;
+  hardSkills: string[];
+  mustHaveSkills: string[];
+  softSkills: string[];
+  minExperienceYears: number;
 }

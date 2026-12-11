@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     # Scan History SQLite Storage
     history_db_path: str = "data/scan_history.db"
 
+    # External UAT Job Scoring AI (strictly UAT-only; PRD is blocked in client)
+    job_score_enabled: bool = False
+    job_score_base_url: str = "https://unicorn.manageai.co.th/job-score"
+    job_score_api_key: str = ""
+    job_score_timeout_seconds: float = 25.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

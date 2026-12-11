@@ -8,14 +8,16 @@ import {
   ExternalLink,
   Eye,
   Printer,
+  Sparkles,
   Star,
   X,
 } from "lucide-react";
-import { saveScanHistory } from "@/lib/api";
+import { recommendJobsFromText, saveScanHistory } from "@/lib/api";
 import type { ResultTab, SingleSaveStatus } from "@/lib/scannerSession";
 import type {
   CandidateStatus,
   HrVerdict,
+  RecommendedJobItem,
   ScanInfoRow,
   ScanReport,
   SkillEvidenceItem,
@@ -107,6 +109,7 @@ export function ScanResults({
   onTabChange,
   initialSaveStatus,
   onSavedStatusChange,
+  onSelectRecommendedJob,
 }: {
   report: ScanReport;
   filename?: string;
@@ -117,11 +120,14 @@ export function ScanResults({
   onTabChange?: (tab: ResultTab) => void;
   initialSaveStatus?: SingleSaveStatus;
   onSavedStatusChange?: (status: "saved" | "shortlisted") => void;
+  onSelectRecommendedJob?: (jobId: string, position: string) => void;
 }) {
   const [internalTab, setInternalTab] = useState<ResultTab>("overview");
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
   const [copiedQuestions, setCopiedQuestions] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [aiJobs, setAiJobs] = useState<RecommendedJobItem[]>([]);
+  const [aiJobsLoading, setAiJobsLoading] = useState(false);
   const [saveState, setSaveState] = useState<
     "idle" | "saving" | "saved" | "shortlisted" | "error"
   >(initialSaveStatus ?? "idle");
@@ -140,6 +146,31 @@ export function ScanResults({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSaveStatus]);
+
+  useEffect(() => {
+    const raw = report.extractedText?.trim();
+    if (!raw || raw.length < 30) {
+      setAiJobs([]);
+      return;
+    }
+    let cancelled = false;
+    setAiJobsLoading(true);
+    recommendJobsFromText(raw, 4, jobTitle, false)
+      .then((res) => {
+        if (!cancelled) {
+          setAiJobs(res.available ? res.items : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAiJobs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setAiJobsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [report.extractedText, jobTitle]);
 
   const { score, metrics, info, tips, hrDecision, candidateProfile } = report;
 
@@ -166,13 +197,11 @@ export function ScanResults({
   const hardTotal = hardGroup ? hardGroup.matched.length + hardGroup.missing.length : 0;
   const softTotal = softGroup ? softGroup.matched.length + softGroup.missing.length : 0;
 
-  const docMetric = metrics.find(
-    (m) => m.label === "โครงสร้างเอกสาร" || m.label === "โครงสร้าง ATS"
-  );
   const impactMetric = metrics.find(
     (m) => m.label === "การเล่าผลงาน" || m.label === "Action Verbs และผลลัพธ์"
   );
 
+  // Document structure (ATS layout) has 0% weight in overall score — shown only in its own tab
   const heroBars: { label: string; value: number }[] = [];
   if (mustPct !== null) {
     heroBars.push({ label: "ทักษะหลัก", value: mustPct });
@@ -188,10 +217,7 @@ export function ScanResults({
       value: Math.round((100 * softGroup.matched.length) / softTotal),
     });
   }
-  if (docMetric) {
-    heroBars.push({ label: "โครงสร้างเอกสาร", value: docMetric.value });
-  }
-  if (heroBars.length < 3 && impactMetric) {
+  if (impactMetric) {
     heroBars.push({ label: "การเล่าผลงาน", value: impactMetric.value });
   }
 
@@ -231,7 +257,7 @@ export function ScanResults({
     const text = questions
       .map(
         (q, idx) =>
-          `${idx + 1}. [${q.tag}] ${q.question}\n   แนวทางฟังคำตอบ: ${q.hint}`
+          `${idx + 1}. [${q.tag}] ${q.question}\n   แนวทางฟังคำตอบ — ${q.hint}`
       )
       .join("\n\n");
     try {
@@ -501,65 +527,80 @@ export function ScanResults({
         />
       </div>
 
-      {/* TAB 1: PROFILE INFO & SKILLS */}
+      {/* TAB 1: PROFILE INFO & SKILLS + ASYNC AI JOB RECOMMENDATIONS */}
       {activeTab === "overview" && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(280px,0.95fr)_minmax(320px,1.25fr)]">
-          <div className={`${card} gap-3`}>
-            <h3 className="text-[15px] font-semibold text-ink">ข้อมูลผู้สมัคร</h3>
-            <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
-              {cleanInfo.map((row) => (
-                <div key={row.label} className="contents">
-                  <dt className="text-muted">{row.label}</dt>
-                  <dd className="min-w-0 font-medium text-ink">
-                    {row.value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(280px,0.95fr)_minmax(320px,1.25fr)]">
+            <div className={`${card} gap-3`}>
+              <h3 className="text-[15px] font-semibold text-ink">ข้อมูลผู้สมัคร</h3>
+              <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
+                {cleanInfo.map((row) => (
+                  <div key={row.label} className="contents">
+                    <dt className="text-muted">{row.label}</dt>
+                    <dd className="min-w-0 font-medium text-ink">
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
 
-          <div className={`${card} gap-4`}>
-            <h3 className="text-[15px] font-semibold text-ink">
-              ทักษะเทียบกับเกณฑ์
-            </h3>
+            <div className={`${card} gap-4`}>
+              <h3 className="text-[15px] font-semibold text-ink">
+                ทักษะเทียบกับเกณฑ์
+              </h3>
 
-            {!hrDecision && !hardGroup && !softGroup ? (
-              <p className="text-sm text-muted">
-                ยังไม่ได้กำหนดเกณฑ์ทักษะ
-              </p>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {hrDecision &&
-                  hrDecision.must_have_matched.length +
-                    hrDecision.must_have_missing.length >
-                    0 && (
+              {!hrDecision && !hardGroup && !softGroup ? (
+                <p className="text-sm text-muted">
+                  ยังไม่ได้กำหนดเกณฑ์ทักษะ
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {hrDecision &&
+                    hrDecision.must_have_matched.length +
+                      hrDecision.must_have_missing.length >
+                      0 && (
+                      <SkillTierSection
+                        title="ทักษะหลักที่ต้องมี"
+                        icon={
+                          <Star
+                            className="size-3.5 fill-accent text-accent"
+                            aria-hidden
+                          />
+                        }
+                        matched={hrDecision.must_have_matched}
+                        missing={hrDecision.must_have_missing}
+                        missingTone="critical"
+                        selectedSkill={selectedSkill}
+                        evidenceMap={evidenceMap}
+                        onSelectSkill={(s) =>
+                          setSelectedSkill((prev) => (prev === s ? null : s))
+                        }
+                      />
+                    )}
+
+                  {hrDecision &&
+                    hrDecision.nice_to_have_matched.length +
+                      hrDecision.nice_to_have_missing.length >
+                      0 && (
+                      <SkillTierSection
+                        title="ทักษะเสริม"
+                        matched={hrDecision.nice_to_have_matched}
+                        missing={hrDecision.nice_to_have_missing}
+                        missingTone="neutral"
+                        selectedSkill={selectedSkill}
+                        evidenceMap={evidenceMap}
+                        onSelectSkill={(s) =>
+                          setSelectedSkill((prev) => (prev === s ? null : s))
+                        }
+                      />
+                    )}
+
+                  {softGroup && softTotal > 0 && (
                     <SkillTierSection
-                      title="ทักษะหลักที่ต้องมี"
-                      icon={
-                        <Star
-                          className="size-3.5 fill-accent text-accent"
-                          aria-hidden
-                        />
-                      }
-                      matched={hrDecision.must_have_matched}
-                      missing={hrDecision.must_have_missing}
-                      missingTone="critical"
-                      selectedSkill={selectedSkill}
-                      evidenceMap={evidenceMap}
-                      onSelectSkill={(s) =>
-                        setSelectedSkill((prev) => (prev === s ? null : s))
-                      }
-                    />
-                  )}
-
-                {hrDecision &&
-                  hrDecision.nice_to_have_matched.length +
-                    hrDecision.nice_to_have_missing.length >
-                    0 && (
-                    <SkillTierSection
-                      title="ทักษะเสริม"
-                      matched={hrDecision.nice_to_have_matched}
-                      missing={hrDecision.nice_to_have_missing}
+                      title="ทักษะการทำงาน"
+                      matched={softGroup.matched}
+                      missing={softGroup.missing}
                       missingTone="neutral"
                       selectedSkill={selectedSkill}
                       evidenceMap={evidenceMap}
@@ -569,47 +610,113 @@ export function ScanResults({
                     />
                   )}
 
-                {softGroup && softTotal > 0 && (
-                  <SkillTierSection
-                    title="ทักษะการทำงาน"
-                    matched={softGroup.matched}
-                    missing={softGroup.missing}
-                    missingTone="neutral"
-                    selectedSkill={selectedSkill}
-                    evidenceMap={evidenceMap}
-                    onSelectSkill={(s) =>
-                      setSelectedSkill((prev) => (prev === s ? null : s))
-                    }
-                  />
-                )}
-
-                {activeEvidence && (
-                  <div className="rounded-xl bg-[#F4F7FF] p-3.5 ring-1 ring-accent/20">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-accent">
-                        หลักฐาน “{activeEvidence.skill}”
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedSkill(null)}
-                        aria-label="ปิดข้อความอ้างอิง"
-                        className="cursor-pointer rounded p-0.5 text-accent/70 hover:bg-accent/10 hover:text-accent"
-                      >
-                        <X className="size-3.5" aria-hidden />
-                      </button>
+                  {activeEvidence && (
+                    <div className="rounded-xl bg-[#F4F7FF] p-3.5 ring-1 ring-accent/20">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-accent">
+                          หลักฐาน “{activeEvidence.skill}”
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSkill(null)}
+                          aria-label="ปิดข้อความอ้างอิง"
+                          className="cursor-pointer rounded p-0.5 text-accent/70 hover:bg-accent/10 hover:text-accent"
+                        >
+                          <X className="size-3.5" aria-hidden />
+                        </button>
+                      </div>
+                      <ul className="flex flex-col gap-1.5 text-[13px] leading-relaxed text-ink-2">
+                        {activeEvidence.snippets.map((sn, i) => (
+                          <li key={i} className="rounded-lg bg-white px-3 py-2">
+                            “{sn}”
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <ul className="flex flex-col gap-1.5 text-[13px] leading-relaxed text-ink-2">
-                      {activeEvidence.snippets.map((sn, i) => (
-                        <li key={i} className="rounded-lg bg-white px-3 py-2">
-                          “{sn}”
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {(aiJobsLoading || aiJobs.length > 0) && (
+            <div className={`${card} gap-3`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="size-4 text-accent" aria-hidden />
+                  <h3 className="text-[15px] font-semibold text-ink">
+                    ตำแหน่งงานอื่นที่เหมาะกับผู้สมัครรายนี้
+                  </h3>
+                </div>
+                {onSelectRecommendedJob && aiJobs.length > 0 && (
+                  <span className="text-xs text-muted">คลิกเพื่อลองเทียบเกณฑ์</span>
                 )}
               </div>
-            )}
-          </div>
+
+              {aiJobsLoading && aiJobs.length === 0 ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="h-14 animate-pulse rounded-xl bg-page" />
+                  <div className="h-14 animate-pulse rounded-xl bg-page" />
+                </div>
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {aiJobs.map((job, idx) => {
+                    const subtitle =
+                      [job.must_summary, job.matched_preview]
+                        .filter(Boolean)
+                        .join(" · ") || "ตรงกับทักษะหลักของผู้สมัคร";
+                    const pct = Math.round(job.final_score);
+                    const scoreTone =
+                      pct >= 75
+                        ? "bg-ok-bg text-ok"
+                        : "bg-accent-soft text-accent";
+                    const inner = (
+                      <>
+                        <div className="min-w-0 flex-1 text-left">
+                          <div className="truncate text-sm font-semibold text-ink">
+                            {job.position}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-muted">
+                            {subtitle}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums ${scoreTone}`}
+                        >
+                          {pct}%
+                        </span>
+                      </>
+                    );
+
+                    if (onSelectRecommendedJob) {
+                      return (
+                        <button
+                          key={`${job.job_id}-${idx}`}
+                          type="button"
+                          title={`ประเมินผู้สมัครในตำแหน่ง ${job.position}`}
+                          onClick={() =>
+                            onSelectRecommendedJob(job.job_id, job.position)
+                          }
+                          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-page/60 px-3.5 py-2.5 ring-1 ring-black/[0.04] transition-all hover:bg-[#EDF2FF] hover:ring-accent/35"
+                        >
+                          {inner}
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={`${job.job_id}-${idx}`}
+                        className="flex items-center justify-between gap-3 rounded-xl bg-page/60 px-3.5 py-2.5 ring-1 ring-black/[0.04]"
+                      >
+                        {inner}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

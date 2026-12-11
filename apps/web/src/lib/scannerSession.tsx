@@ -14,8 +14,17 @@ import {
   scanResume,
   type ScanCriteriaPayload,
 } from "@/lib/api";
-import type { CriteriaProfile } from "@/lib/criteriaStorage";
-import { criteriaToJobDescription, splitMustAndNice } from "@/lib/mockCriteria";
+import {
+  clearPreviewFiles,
+  deletePreviewFile,
+  loadPreviewFiles,
+  savePreviewFile,
+} from "@/lib/filePreviewStore";
+import {
+  criteriaToJobDescription,
+  splitMustAndNice,
+  type CriteriaProfile,
+} from "@/lib/criteriaStorage";
 import type { HrVerdict, ScanReport } from "@/types/scan";
 
 export type ResultTab = "overview" | "interview" | "ats";
@@ -82,6 +91,7 @@ function profileToPayload(profile: CriteriaProfile): ScanCriteriaPayload {
 
 function profileSignature(profile: CriteriaProfile): string {
   return JSON.stringify({
+    v: 2,
     t: profile.jobTitle,
     h: profile.hardSkills,
     s: profile.softSkills,
@@ -105,26 +115,25 @@ function entrySortScore(entry: CandidateEntry): [number, number, number] {
 
 function rankEntries(entries: CandidateEntry[]): RankedCandidateEntry[] {
   const done = entries.filter((e) => e.status === "done" && e.report);
-  const others = entries.filter((e) => !(e.status === "done" && e.report));
 
-  const sortedDone = [...done].sort((a, b) => {
-    const [va, ma, sa] = entrySortScore(a);
-    const [vb, mb, sb] = entrySortScore(b);
-    if (vb !== va) return vb - va;
-    if (mb !== ma) return mb - ma;
-    return sb - sa;
-  });
+  const sortedIds = [...done]
+    .sort((a, b) => {
+      const [va, ma, sa] = entrySortScore(a);
+      const [vb, mb, sb] = entrySortScore(b);
+      if (vb !== va) return vb - va;
+      if (mb !== ma) return mb - ma;
+      return sb - sa;
+    })
+    .map((e) => e.id);
 
-  const rankedDone: RankedCandidateEntry[] = sortedDone.map((entry, idx) => ({
+  const rankById = new Map<string, number>();
+  sortedIds.forEach((id, idx) => rankById.set(id, idx + 1));
+
+  // Preserve upload order so cards never jump around when scores/positions change
+  return entries.map((entry) => ({
     ...entry,
-    rank: idx + 1,
+    rank: rankById.get(entry.id) ?? null,
   }));
-  const unrankedOthers: RankedCandidateEntry[] = others.map((entry) => ({
-    ...entry,
-    rank: null,
-  }));
-
-  return [...rankedDone, ...unrankedOthers];
 }
 
 function readSnapshot(): PersistedSnapshot | null {
@@ -196,7 +205,16 @@ interface ScannerSessionContextValue {
   ) => void;
   removeEntry: (id: string) => void;
   clearAll: () => void;
-  setEntryCriteria: (entryId: string, profile: CriteriaProfile) => Promise<void>;
+  sortByScore: () => void;
+  setEntryCriteria: (
+    entryId: string,
+    profile: CriteriaProfile,
+    forceRefresh?: boolean
+  ) => Promise<void>;
+  setMultipleEntriesCriteria: (
+    entryIds: string[],
+    profile: CriteriaProfile
+  ) => Promise<void>;
   syncCriteria: (profiles: CriteriaProfile[]) => Promise<void>;
   scanEntries: (
     profiles: CriteriaProfile[],
@@ -227,13 +245,22 @@ export function ScannerSessionProvider({
   const seqRef = useRef(1);
   const hydratedRef = useRef(false);
 
-  // Hydrate once on client mount (preserves results across F5 refresh too)
+  // Hydrate once on client mount (preserves results + PDF/image previews across F5 refresh too)
   useEffect(() => {
     const saved = readSnapshot();
     if (saved && saved.entries.length > 0) {
       setEntries(saved.entries);
       setSelectedId(saved.selectedId ?? saved.entries[0]?.id ?? null);
       setActiveResultTab(saved.activeResultTab);
+      void loadPreviewFiles(saved.entries.map((e) => e.id)).then((blobs) => {
+        if (blobs.size === 0) return;
+        for (const [id, blob] of blobs.entries()) {
+          if (!objectUrlMapRef.current.has(id)) {
+            objectUrlMapRef.current.set(id, URL.createObjectURL(blob));
+          }
+        }
+        setObjectUrlTick((t) => t + 1);
+      });
     }
     hydratedRef.current = true;
   }, []);
@@ -384,6 +411,7 @@ export function ScannerSessionProvider({
           const id = `cand-${Date.now()}-${seqRef.current++}`;
           fileMapRef.current.set(id, file);
           objectUrlMapRef.current.set(id, URL.createObjectURL(file));
+          void savePreviewFile(id, file);
           if (isImageFilename(file.name) && file.size <= MAX_PREVIEW_PERSIST_BYTES) {
             const reader = new FileReader();
             reader.onload = () => {
@@ -443,6 +471,7 @@ export function ScannerSessionProvider({
 
   const removeEntry = useCallback((id: string) => {
     fileMapRef.current.delete(id);
+    void deletePreviewFile(id);
     for (const key of reportCacheRef.current.keys()) {
       if (key.startsWith(`${id}:`)) {
         reportCacheRef.current.delete(key);
@@ -460,6 +489,7 @@ export function ScannerSessionProvider({
 
   const clearAll = useCallback(() => {
     fileMapRef.current.clear();
+    void clearPreviewFiles();
     reportCacheRef.current.clear();
     for (const u of objectUrlMapRef.current.values()) {
       URL.revokeObjectURL(u);
@@ -472,6 +502,21 @@ export function ScannerSessionProvider({
     writeSnapshot(null);
   }, []);
 
+  const sortByScore = useCallback(() => {
+    setEntries((prev) => {
+      const done = prev.filter((e) => e.status === "done" && e.report);
+      const others = prev.filter((e) => !(e.status === "done" && e.report));
+      const sortedDone = [...done].sort((a, b) => {
+        const [va, ma, sa] = entrySortScore(a);
+        const [vb, mb, sb] = entrySortScore(b);
+        if (vb !== va) return vb - va;
+        if (mb !== ma) return mb - ma;
+        return sb - sa;
+      });
+      return [...sortedDone, ...others];
+    });
+  }, []);
+
   const setEntrySaveStatus = useCallback(
     (entryId: string, status: SingleSaveStatus) => {
       setEntries((prev) =>
@@ -482,18 +527,37 @@ export function ScannerSessionProvider({
   );
 
   const setEntryCriteria = useCallback(
-    async (entryId: string, profile: CriteriaProfile) => {
-      const target = entries.find((e) => e.id === entryId);
+    async (
+      entryId: string,
+      profile: CriteriaProfile,
+      forceRefresh = false
+    ) => {
+      const target = entriesRef.current.find((e) => e.id === entryId);
       if (!target) return;
 
-      // Save current report into cache before switching
-      if (target.status === "done" && target.report) {
-        reportCacheRef.current.set(`${entryId}:${target.criteriaId}`, target.report);
+      const sameCriteria = target.criteriaId === profile.id;
+
+      // Save current report into cache before switching (skip pending UAT reports so they refresh once warm)
+      if (
+        !forceRefresh &&
+        target.status === "done" &&
+        target.report &&
+        !target.report.uatScorePending
+      ) {
+        reportCacheRef.current.set(
+          `${entryId}:${target.criteriaId}`,
+          target.report
+        );
       }
 
       const cacheKey = `${entryId}:${profile.id}`;
-      const cachedReport = reportCacheRef.current.get(cacheKey);
-      if (cachedReport) {
+      if (forceRefresh) {
+        reportCacheRef.current.delete(cacheKey);
+      }
+      const cachedReport = forceRefresh
+        ? undefined
+        : reportCacheRef.current.get(cacheKey);
+      if (cachedReport && !cachedReport.uatScorePending) {
         setEntries((prev) =>
           prev.map((e) =>
             e.id === entryId
@@ -535,18 +599,20 @@ export function ScannerSessionProvider({
       }
 
       // Keep existing report visible (no spinner/unmount flash!) while re-evaluating in background
-      setEntries((prev) =>
-        prev.map((e) =>
-          e.id === entryId
-            ? {
-                ...e,
-                criteriaId: profile.id,
-                jobTitle: profile.jobTitle,
-                saveStatus: "idle",
-              }
-            : e
-        )
-      );
+      if (!(forceRefresh && sameCriteria)) {
+        setEntries((prev) =>
+          prev.map((e) =>
+            e.id === entryId
+              ? {
+                  ...e,
+                  criteriaId: profile.id,
+                  jobTitle: profile.jobTitle,
+                  saveStatus: "idle",
+                }
+              : e
+          )
+        );
+      }
 
       try {
         const payload = profileToPayload(profile);
@@ -563,13 +629,17 @@ export function ScannerSessionProvider({
                 payload.niceToHaveSkills,
                 payload.minExperienceYears ?? 0
               );
-        reportCacheRef.current.set(cacheKey, report);
+        if (!report.uatScorePending) {
+          reportCacheRef.current.set(cacheKey, report);
+        }
         const newSig = profileSignature(profile);
         setEntries((prev) =>
           prev.map((e) =>
             e.id === entryId
               ? {
                   ...e,
+                  criteriaId: profile.id,
+                  jobTitle: profile.jobTitle,
                   criteriaSig: newSig,
                   status: "done",
                   report,
@@ -579,6 +649,10 @@ export function ScannerSessionProvider({
           )
         );
       } catch (err) {
+        // Silent background UAT refresh failure should never break an already-visible report
+        if (forceRefresh && sameCriteria && target.report) {
+          return;
+        }
         setEntries((prev) =>
           prev.map((e) =>
             e.id === entryId
@@ -595,7 +669,121 @@ export function ScannerSessionProvider({
         );
       }
     },
-    [entries]
+    []
+  );
+
+  const setMultipleEntriesCriteria = useCallback(
+    async (entryIds: string[], profile: CriteriaProfile) => {
+      const uniqueIds = Array.from(new Set(entryIds));
+      if (uniqueIds.length === 0) return;
+
+      const targets = entriesRef.current.filter((e) => uniqueIds.includes(e.id));
+      if (targets.length === 0) return;
+
+      const targetIdSet = new Set(targets.map((t) => t.id));
+      const payload = profileToPayload(profile);
+      const newSig = profileSignature(profile);
+
+      // Save previous reports into cache and apply optimistic title switch immediately
+      const immediateDone = new Map<string, ScanReport>();
+      const toEvaluate: CandidateEntry[] = [];
+
+      for (const t of targets) {
+        if (t.status === "done" && t.report && !t.report.uatScorePending) {
+          reportCacheRef.current.set(`${t.id}:${t.criteriaId}`, t.report);
+        }
+        const cached = reportCacheRef.current.get(`${t.id}:${profile.id}`);
+        if (cached && !cached.uatScorePending) {
+          immediateDone.set(t.id, cached);
+        } else if (
+          (t.status === "done" || t.status === "error") &&
+          (Boolean(t.report?.extractedText) || fileMapRef.current.has(t.id))
+        ) {
+          toEvaluate.push(t);
+        }
+      }
+
+      setEntries((prev) =>
+        prev.map((e) => {
+          if (!targetIdSet.has(e.id)) return e;
+          const cachedReport = immediateDone.get(e.id);
+          if (cachedReport) {
+            return {
+              ...e,
+              criteriaId: profile.id,
+              criteriaSig: newSig,
+              jobTitle: profile.jobTitle,
+              status: "done",
+              report: cachedReport,
+              error: null,
+              saveStatus: "idle",
+            };
+          }
+          return {
+            ...e,
+            criteriaId: profile.id,
+            jobTitle: profile.jobTitle,
+            saveStatus: "idle",
+          };
+        })
+      );
+
+      if (toEvaluate.length === 0) return;
+
+      await Promise.all(
+        toEvaluate.map(async (target) => {
+          const canReevaluate = Boolean(target.report?.extractedText);
+          const file = fileMapRef.current.get(target.id);
+          try {
+            const report =
+              canReevaluate && target.report
+                ? await reevaluateScanReport(target.report, payload)
+                : await scanResume(
+                    file!,
+                    payload.jobTitle,
+                    payload.jobDescription,
+                    payload.requiredHardSkills,
+                    payload.requiredSoftSkills,
+                    payload.mustHaveSkills,
+                    payload.niceToHaveSkills,
+                    payload.minExperienceYears ?? 0
+                  );
+            reportCacheRef.current.set(`${target.id}:${profile.id}`, report);
+            setEntries((prev) =>
+              prev.map((e) =>
+                e.id === target.id
+                  ? {
+                      ...e,
+                      criteriaId: profile.id,
+                      criteriaSig: newSig,
+                      jobTitle: profile.jobTitle,
+                      status: "done",
+                      report,
+                      error: null,
+                    }
+                  : e
+              )
+            );
+          } catch (err) {
+            setEntries((prev) =>
+              prev.map((e) =>
+                e.id === target.id
+                  ? {
+                      ...e,
+                      status: "error",
+                      error:
+                        err instanceof Error
+                          ? err.message
+                          : "ไม่สามารถวิเคราะห์ไฟล์นี้ได้",
+                    }
+                  : e
+              )
+            );
+          }
+        })
+      );
+    },
+    []
   );
 
   const scanEntries = useCallback(
@@ -672,7 +860,11 @@ export function ScannerSessionProvider({
       if (e.status !== "done" || !e.report?.extractedText) return false;
       const prof = profileById.get(e.criteriaId);
       if (!prof) return false;
-      return e.criteriaSig !== profileSignature(prof);
+      return (
+        e.criteriaSig !== profileSignature(prof) ||
+        e.report.scoreSource === "uat_ai" ||
+        Boolean(e.report.hrDecision?.summary?.includes("ประเมินจากระบบ AI บริษัท"))
+      );
     });
     if (stale.length === 0) return;
 
@@ -720,7 +912,9 @@ export function ScannerSessionProvider({
       addFiles,
       removeEntry,
       clearAll,
+      sortByScore,
       setEntryCriteria,
+      setMultipleEntriesCriteria,
       syncCriteria,
       scanEntries,
       setEntrySaveStatus,
@@ -737,7 +931,9 @@ export function ScannerSessionProvider({
       addFiles,
       removeEntry,
       clearAll,
+      sortByScore,
       setEntryCriteria,
+      setMultipleEntriesCriteria,
       syncCriteria,
       scanEntries,
       setEntrySaveStatus,

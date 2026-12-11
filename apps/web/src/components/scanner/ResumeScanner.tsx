@@ -3,18 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BookmarkCheck,
-  Download,
   Loader2,
   Plus,
   RotateCw,
   Upload,
   X,
 } from "lucide-react";
-import { CustomSelect } from "@/components/ui/CustomSelect";
-import { downloadCsvFile, formatFileMeta } from "@/lib/api";
+import { RolePicker } from "@/components/ui/RolePicker";
+import { formatFileMeta } from "@/lib/api";
 import {
-  DEFAULT_PROFILES,
+  JOB_CATEGORY_ORDER,
+  fetchAndCacheCompanyProfiles,
   loadActiveCriteria,
+  loadActiveProfileId,
   saveActiveProfileId,
   type CriteriaProfile,
 } from "@/lib/criteriaStorage";
@@ -46,10 +47,10 @@ function scoreChipClass(score: number, selected: boolean): string {
 export function ResumeScanner() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const [profiles, setProfiles] = useState<CriteriaProfile[]>(DEFAULT_PROFILES);
-  const [defaultProfileId, setDefaultProfileId] = useState<string>(
-    DEFAULT_PROFILES[0].id
-  );
+  const [profiles, setProfiles] = useState<CriteriaProfile[]>([]);
+  const [defaultProfileId, setDefaultProfileId] = useState<string>("");
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+  const lastAnchorIdRef = useRef<string | null>(null);
 
   const {
     entries,
@@ -63,7 +64,9 @@ export function ResumeScanner() {
     addFiles,
     removeEntry,
     clearAll,
+    sortByScore,
     setEntryCriteria,
+    setMultipleEntriesCriteria,
     syncCriteria,
     scanEntries,
     setEntrySaveStatus,
@@ -71,71 +74,187 @@ export function ResumeScanner() {
 
   useEffect(() => {
     const loaded = loadActiveCriteria();
-    setProfiles(loaded.profiles);
-    setDefaultProfileId(loaded.activeProfile.id);
-    void syncCriteria(loaded.profiles);
+    if (loaded.profiles.length > 0 && loaded.activeProfile) {
+      setProfiles(loaded.profiles);
+      setDefaultProfileId(loaded.activeProfile.id);
+      void syncCriteria(loaded.profiles);
+    }
+
+    let cancelled = false;
+    fetchAndCacheCompanyProfiles().then((res) => {
+      if (cancelled || res.profiles.length === 0) return;
+      setProfiles(res.profiles);
+      setDefaultProfileId(loadActiveProfileId(res.profiles));
+      void syncCriteria(res.profiles);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [syncCriteria]);
 
   const defaultProfile =
-    profiles.find((p) => p.id === defaultProfileId) ?? profiles[0];
+    profiles.find((p) => p.id === defaultProfileId) ?? profiles[0] ?? null;
 
   const profileOptions = profiles.map((p) => ({
     value: p.id,
     label: p.jobTitle,
+    category: p.category || "อื่นๆ",
   }));
 
   const doneEntries = entries.filter((e) => e.status === "done" && e.report);
   const hasMultipleDone = doneEntries.length >= 2;
 
+  // Keep multiSelectedIds synced with existing entries
+  const activeMultiIds = multiSelectedIds.filter((id) =>
+    entries.some((e) => e.id === id)
+  );
+  const multiSet = new Set(activeMultiIds);
+
+  function selectContiguousRange(targetId: string) {
+    const anchor = lastAnchorIdRef.current ?? selectedEntry?.id ?? entries[0]?.id;
+    const startIdx = entries.findIndex((item) => item.id === anchor);
+    const endIdx = entries.findIndex((item) => item.id === targetId);
+    if (startIdx !== -1 && endIdx !== -1) {
+      const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+      setMultiSelectedIds(entries.slice(lo, hi + 1).map((item) => item.id));
+      setSelectedId(targetId);
+      return true;
+    }
+    return false;
+  }
+
+  useEffect(() => {
+    if (entries.length < 2) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isEditingOrModal = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable ||
+            target.closest('[role="dialog"]'))
+      );
+
+      if (e.key === "Escape" && activeMultiIds.length > 0) {
+        setMultiSelectedIds([]);
+        return;
+      }
+
+      const isSelectAll =
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        (e.code === "KeyA" || e.key.toLowerCase() === "a" || e.key === "ฟ");
+      if (isSelectAll) {
+        if (isEditingOrModal) return;
+        e.preventDefault();
+        e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+        setMultiSelectedIds((prev) => {
+          const clean = prev.filter((id) => entries.some((item) => item.id === id));
+          return clean.length === entries.length
+            ? []
+            : entries.map((item) => item.id);
+        });
+        return;
+      }
+
+      if (
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp")
+      ) {
+        if (isEditingOrModal) return;
+        e.preventDefault();
+        const currId = selectedEntry?.id ?? entries[0]?.id;
+        const currIdx = entries.findIndex((item) => item.id === currId);
+        if (currIdx === -1) return;
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? Math.min(entries.length - 1, currIdx + 1)
+            : Math.max(0, currIdx - 1);
+        const nextEntry = entries[nextIdx];
+        if (!nextEntry) return;
+        if (!lastAnchorIdRef.current) {
+          lastAnchorIdRef.current = currId;
+        }
+        const anchorIdx = entries.findIndex(
+          (item) => item.id === lastAnchorIdRef.current
+        );
+        const start = anchorIdx === -1 ? currIdx : anchorIdx;
+        const [lo, hi] = start <= nextIdx ? [start, nextIdx] : [nextIdx, start];
+        setMultiSelectedIds(entries.slice(lo, hi + 1).map((item) => item.id));
+        setSelectedId(nextEntry.id);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [entries, activeMultiIds.length, selectedEntry?.id, setSelectedId]);
+
+  function handleCardClick(
+    e: React.MouseEvent,
+    entryId: string
+  ) {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setMultiSelectedIds((prev) => {
+        const clean = prev.filter((id) => entries.some((item) => item.id === id));
+        if (clean.includes(entryId)) {
+          return clean.filter((id) => id !== entryId);
+        }
+        // If starting Ctrl+click from a currently viewed card, include it naturally
+        if (clean.length === 0 && selectedEntry && selectedEntry.id !== entryId) {
+          return [selectedEntry.id, entryId];
+        }
+        return [...clean, entryId];
+      });
+      lastAnchorIdRef.current = entryId;
+      setSelectedId(entryId);
+      return;
+    }
+
+    if (e.shiftKey) {
+      e.preventDefault();
+      if (selectContiguousRange(entryId)) return;
+    }
+
+    if (activeMultiIds.length > 0) {
+      setMultiSelectedIds([]);
+    }
+    lastAnchorIdRef.current = entryId;
+    setSelectedId(entryId);
+  }
+
+  async function resolveActiveProfile(): Promise<CriteriaProfile | null> {
+    if (defaultProfile) return defaultProfile;
+    const res = await fetchAndCacheCompanyProfiles(true);
+    if (res.profiles.length === 0) return null;
+    const nextId = loadActiveProfileId(res.profiles);
+    setProfiles(res.profiles);
+    setDefaultProfileId(nextId);
+    return res.profiles.find((p) => p.id === nextId) ?? res.profiles[0] ?? null;
+  }
+
   function handleAddFiles(incoming: FileList | File[] | null | undefined) {
     if (!incoming || incoming.length === 0) return;
-    addFiles(Array.from(incoming), defaultProfile);
+    const files = Array.from(incoming);
+    if (defaultProfile) {
+      addFiles(files, defaultProfile);
+      return;
+    }
+    void resolveActiveProfile().then((prof) => {
+      if (prof) addFiles(files, prof);
+    });
   }
 
   function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     const picked = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
     if (picked.length > 0) {
-      addFiles(picked, defaultProfile);
+      handleAddFiles(picked);
     }
-  }
-
-  function handleExportCsv() {
-    if (doneEntries.length === 0) return;
-    const headers = [
-      "อันดับ",
-      "ชื่อผู้สมัคร",
-      "อายุ",
-      "อีเมล",
-      "ตำแหน่ง",
-      "คะแนนรวม",
-      "ผลการประเมิน",
-      "ทักษะหลัก",
-      "ประสบการณ์",
-      "ไฟล์",
-    ];
-    const rows = doneEntries.map((entry) => {
-      const report = entry.report!;
-      const age = report.info.find((r) => r.label === "อายุ")?.value ?? "ไม่ระบุ";
-      const email = report.info.find((r) => r.label === "อีเมล")?.value ?? "-";
-      const dec = report.hrDecision;
-      const mustTotal = dec
-        ? dec.must_have_matched.length + dec.must_have_missing.length
-        : 0;
-      return [
-        entry.rank ?? "-",
-        getCandidateDisplayName(entry),
-        age,
-        email,
-        entry.jobTitle,
-        report.score,
-        dec?.verdict_label ?? "-",
-        mustTotal > 0 ? `${dec!.must_have_matched.length}/${mustTotal}` : "-",
-        report.candidateProfile?.experience_label ?? "-",
-        entry.name,
-      ];
-    });
-    downloadCsvFile(headers, rows, "resume-ranking.csv");
   }
 
   const selectedFileUrl = selectedEntry ? getPreviewUrl(selectedEntry.id) : null;
@@ -195,10 +314,13 @@ export function ResumeScanner() {
 
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted">ตำแหน่ง</span>
-              <CustomSelect
+              <RolePicker
                 ariaLabel="เลือกตำแหน่งเริ่มต้น"
-                value={defaultProfile.id}
+                disabled={profiles.length === 0}
+                placeholder="กำลังโหลดตำแหน่งงาน…"
+                value={defaultProfile?.id ?? ""}
                 options={profileOptions}
+                categoryOrder={JOB_CATEGORY_ORDER}
                 onChange={(id) => {
                   setDefaultProfileId(id);
                   saveActiveProfileId(id);
@@ -254,12 +376,30 @@ export function ResumeScanner() {
               {hasMultipleDone && (
                 <button
                   type="button"
-                  onClick={handleExportCsv}
-                  title="ส่งออกตาราง"
-                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-black/10 bg-white px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-page"
+                  onClick={sortByScore}
+                  title="เรียงลำดับตามคะแนนสูงสุด"
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-accent/20 bg-accent-soft/75 px-3 text-xs font-semibold text-accent shadow-[0_1px_2px_rgba(35,71,200,0.06)] transition-all hover:border-accent/35 hover:bg-accent-soft active:scale-[0.98]"
                 >
-                  <Download className="size-3.5 text-accent" aria-hidden />
-                  ตาราง
+                  <svg
+                    viewBox="0 0 20 20"
+                    width={15}
+                    height={15}
+                    fill="none"
+                    className="size-[15px] shrink-0"
+                    aria-hidden
+                  >
+                    <rect x="2.5" y="4.5" width="8.5" height="2" rx="1" fill="currentColor" />
+                    <rect x="2.5" y="9" width="6.2" height="2" rx="1" fill="currentColor" fillOpacity="0.82" />
+                    <rect x="2.5" y="13.5" width="4" height="2" rx="1" fill="currentColor" fillOpacity="0.6" />
+                    <path
+                      d="M14.75 4.75V15.25M14.75 15.25L12.1 12.6M14.75 15.25L17.4 12.6"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  เรียงคะแนน
                 </button>
               )}
 
@@ -274,8 +414,10 @@ export function ResumeScanner() {
             </div>
 
             <div className="flex max-h-[62vh] flex-col gap-2 overflow-y-auto p-1">
-              {entries.map((entry) => {
+              {entries.map((entry, idx) => {
                 const isSelected = selectedEntry?.id === entry.id;
+                const isMultiChecked = multiSet.has(entry.id);
+                const highlighted = isMultiChecked || (activeMultiIds.length === 0 && isSelected);
                 const displayName = getCandidateDisplayName(entry);
                 const dec = entry.report?.hrDecision;
                 const mustMatchedCount = dec ? dec.must_have_matched.length : 0;
@@ -283,12 +425,18 @@ export function ResumeScanner() {
                   ? dec.must_have_matched.length + dec.must_have_missing.length
                   : 0;
                 const assignedProfile =
-                  profiles.find((p) => p.id === entry.criteriaId) ?? defaultProfile;
+                  profiles.find((p) => p.id === entry.criteriaId) ??
+                  profiles.find(
+                    (p) =>
+                      p.jobTitle.trim().toLowerCase() ===
+                      entry.jobTitle.trim().toLowerCase()
+                  ) ??
+                  defaultProfile;
 
                 return (
                   <div
                     key={entry.id}
-                    onClick={() => setSelectedId(entry.id)}
+                    onClick={(e) => handleCardClick(e, entry.id)}
                     role="button"
                     tabIndex={0}
                     aria-current={isSelected ? "true" : undefined}
@@ -298,25 +446,29 @@ export function ResumeScanner() {
                         setSelectedId(entry.id);
                       }
                     }}
-                    className={`group flex cursor-pointer flex-col gap-2 rounded-xl p-3 transition-all outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
-                      isSelected
+                    className={`group flex cursor-pointer select-none flex-col gap-2 rounded-xl p-3 transition-all outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+                      highlighted
                         ? "bg-[#EDF2FF] ring-1.5 ring-accent/45 shadow-[0_2px_10px_rgba(35,71,200,0.08)]"
                         : "bg-page/45 ring-1 ring-black/[0.05] hover:bg-page/80"
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      {hasMultipleDone && entry.rank && (
+                      {entries.length >= 2 && (
                         <span
-                          className={`shrink-0 text-xs font-bold tabular-nums ${
-                            isSelected ? "text-accent" : "text-muted"
+                          className={`flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums transition-colors ${
+                            isMultiChecked
+                              ? "bg-accent text-white"
+                              : highlighted
+                              ? "bg-accent/15 text-accent-dark"
+                              : "bg-black/[0.045] text-muted"
                           }`}
                         >
-                          #{entry.rank}
+                          {idx + 1}
                         </span>
                       )}
                       <span
                         className={`min-w-0 flex-1 truncate text-sm font-semibold ${
-                          isSelected ? "text-accent-dark" : "text-ink"
+                          highlighted ? "text-accent-dark" : "text-ink"
                         }`}
                       >
                         {displayName}
@@ -339,7 +491,7 @@ export function ResumeScanner() {
                           <span
                             className={`rounded-lg px-2 py-0.5 text-xs font-bold tabular-nums ${scoreChipClass(
                               entry.report.score,
-                              isSelected
+                              highlighted
                             )}`}
                           >
                             {entry.report.score}
@@ -375,26 +527,31 @@ export function ResumeScanner() {
                       className="flex items-center justify-between gap-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <CustomSelect
+                      <RolePicker
                         size="sm"
                         tone="tonal"
-                        selectedCard={isSelected}
+                        selectedCard={highlighted}
                         className="min-w-0 flex-1"
                         ariaLabel={`ตำแหน่งสำหรับ ${displayName}`}
-                        disabled={entry.status === "scanning"}
-                        value={assignedProfile.id}
+                        disabled={entry.status === "scanning" || profiles.length === 0}
+                        placeholder={entry.jobTitle || "เลือกตำแหน่ง…"}
+                        value={assignedProfile?.id ?? ""}
                         options={profileOptions}
+                        categoryOrder={JOB_CATEGORY_ORDER}
                         onChange={(id) => {
                           const picked = profiles.find((p) => p.id === id);
-                          if (picked) {
-                            setEntryCriteria(entry.id, picked);
+                          if (!picked) return;
+                          if (isMultiChecked && activeMultiIds.length >= 2) {
+                            void setMultipleEntriesCriteria(activeMultiIds, picked);
+                          } else {
+                            void setEntryCriteria(entry.id, picked);
                           }
                         }}
                       />
 
                       <span
                         className={`shrink-0 text-xs tabular-nums ${
-                          isSelected ? "font-medium text-accent-dark/80" : "text-muted"
+                          highlighted ? "font-medium text-accent-dark/80" : "text-muted"
                         }`}
                       >
                         {entry.status === "done" && mustTotal > 0
@@ -420,8 +577,12 @@ export function ResumeScanner() {
         {entries.length > 0 && (
           <button
             type="button"
-            onClick={() => scanEntries(profiles, defaultProfile, "force_all")}
-            disabled={isScanningAny}
+            onClick={() => {
+              if (defaultProfile) {
+                void scanEntries(profiles, defaultProfile, "force_all");
+              }
+            }}
+            disabled={isScanningAny || !defaultProfile}
             className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl bg-page text-sm font-semibold text-ink-2 transition-all hover:bg-line disabled:cursor-not-allowed disabled:opacity-45"
           >
             {isScanningAny ? (
@@ -493,6 +654,17 @@ export function ResumeScanner() {
             onTabChange={setActiveResultTab}
             initialSaveStatus={selectedEntry.saveStatus}
             onSavedStatusChange={(st) => setEntrySaveStatus(selectedEntry.id, st)}
+            onSelectRecommendedJob={(jobId, position) => {
+              const target =
+                profiles.find((p) => p.id === jobId) ??
+                profiles.find(
+                  (p) =>
+                    p.jobTitle.trim().toLowerCase() === position.trim().toLowerCase()
+                );
+              if (target) {
+                void setEntryCriteria(selectedEntry.id, target);
+              }
+            }}
           />
         )}
       </section>

@@ -534,6 +534,10 @@ def build_hr_decision(
     min_experience_years: float,
     overall_score: int,
     ats_score: int,
+    score_source: str = "local",
+    uat_score_details: dict[str, float] | None = None,
+    uat_total_score: float | None = None,
+    uat_full_score: float | None = None,
 ) -> HrDecision:
     """Synthesize a crisp, 10-second HR screening decision with evidence, flags, and questions."""
     matched_hard = gap.matched_hard_skills if gap else []
@@ -595,9 +599,19 @@ def build_hr_decision(
     exp_years = profile.experience_months / 12.0
     exp_shortfall = min_experience_years > 0 and (exp_years + 0.25) < min_experience_years
 
-    if must_total > 0:
-        if must_ratio >= 0.75 and overall_score >= 70 and not exp_shortfall:
+    if score_source == "uat_ai":
+        if overall_score >= 75:
             verdict: HrVerdict = "strong_match"
+            verdict_label = "แนะนำสัมภาษณ์"
+        elif overall_score >= 55:
+            verdict = "consider"
+            verdict_label = "น่าสนใจ"
+        else:
+            verdict = "not_recommended"
+            verdict_label = "ยังไม่ตรงเกณฑ์"
+    elif must_total > 0:
+        if must_ratio >= 0.75 and overall_score >= 70 and not exp_shortfall:
+            verdict = "strong_match"
             verdict_label = "แนะนำสัมภาษณ์"
         elif must_ratio >= 0.50 and overall_score >= 50:
             verdict = "consider"
@@ -618,13 +632,27 @@ def build_hr_decision(
 
     # Build 1-sentence plain Thai HR summary
     summary_parts: list[str] = []
-    if must_total > 0:
-        summary_parts.append(f"ตรงทักษะหลัก {len(must_matched)}/{must_total} รายการ")
-    if must_missing:
-        summary_parts.append(f"ยังขาด {', '.join(must_missing[:3])}")
-    if exp_shortfall:
-        summary_parts.append(f"ประสบการณ์ {profile.experience_label} ต่ำกว่าเกณฑ์ {min_experience_years:g} ปี")
-    elif profile.experience_label and profile.experience_label != "ไม่ระบุช่วงเวลา":
+    if score_source == "uat_ai":
+        if uat_total_score is not None and uat_full_score:
+            summary_parts.append(
+                f"ประเมินจากระบบ AI บริษัท ({uat_total_score:g}/{uat_full_score:g} คะแนน)"
+            )
+        else:
+            summary_parts.append(f"ประเมินจากระบบ AI บริษัท ({overall_score}%)")
+        if uat_score_details:
+            top_cats = [
+                f"{k} {v:g}" for k, v in list(uat_score_details.items())[:3]
+            ]
+            if top_cats:
+                summary_parts.append(" · ".join(top_cats))
+    else:
+        if must_total > 0:
+            summary_parts.append(f"ตรงทักษะหลัก {len(must_matched)}/{must_total} รายการ")
+        if must_missing:
+            summary_parts.append(f"ยังขาด {', '.join(must_missing[:3])}")
+        if exp_shortfall:
+            summary_parts.append(f"ประสบการณ์ {profile.experience_label} ต่ำกว่าเกณฑ์ {min_experience_years:g} ปี")
+    if profile.experience_label and profile.experience_label != "ไม่ระบุช่วงเวลา" and not exp_shortfall:
         summary_parts.append(f"ประสบการณ์ {profile.experience_label}")
     if bonus_skills:
         summary_parts.append(f"มีทักษะเพิ่มเติม {', '.join(bonus_skills[:3])}")
