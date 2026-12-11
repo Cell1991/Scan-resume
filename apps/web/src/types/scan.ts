@@ -68,6 +68,9 @@ export interface ScanReport {
   hardSkills?: SkillGroupBreakdown | null;
   softSkills?: SkillGroupBreakdown | null;
   keywordComparison?: KeywordComparisonItem[] | null;
+  extractedText?: string | null;
+  ocrEngine?: string | null;
+  ocrConfidence?: number | null;
 }
 
 export interface ScanHistorySummary {

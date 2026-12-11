@@ -35,6 +35,8 @@ class DocumentMetadata(BaseModel):
     # "none": no readable text and OCR unavailable or found nothing
     text_source: Literal["text", "ocr", "mixed", "none"] = "text"
     ocr_page_count: int = 0
+    ocr_engine: str | None = None
+    ocr_confidence: float | None = None
 
 
 class AtsLayoutCheck(BaseModel):
@@ -148,6 +150,11 @@ class ScanReport(BaseModel):
     softSkills: SkillGroupBreakdown | None = None
     keywordComparison: list[KeywordComparisonItem] | None = None
     critique: CritiqueResult | None = None
+
+    # Full extracted document text & OCR diagnostics (optional for backward compatibility)
+    extractedText: str | None = None
+    ocrEngine: str | None = None
+    ocrConfidence: float | None = None
 
 
 class SkillsCatalogResponse(BaseModel):

@@ -15,12 +15,22 @@ class Settings(BaseSettings):
     max_docx_compression_ratio: float = 100.0
     max_pdf_pages: int = 10
 
-    # OCR fallback for image-only PDF pages and image uploads (PyMuPDF built-in Tesseract)
+    # OCR for image-only PDF pages, broken-encoding PDFs, and image uploads
+    # Engine: "auto" (PP-OCRv5 neural -> Tesseract fallback), "ppocr", "vlm", "hybrid", or "tesseract"
     ocr_enabled: bool = True
+    ocr_engine: str = "auto"
+    ocr_models_dir: str = ""  # default: apps/api/models/ocr (auto-downloaded if missing & allowed)
+    ocr_auto_download_models: bool = True
     ocr_languages: str = "tha+eng"
     ocr_dpi: int = 300
     ocr_min_chars_per_page: int = 50  # pages with less native text than this are OCR'd
     tessdata_dir: str = ""  # default: TESSDATA_PREFIX, then apps/api/tessdata
+
+    # Optional Vision-LLM OCR (Gemini Vision / OpenAI Vision / Local Ollama Typhoon-OCR)
+    ocr_vlm_base_url: str = ""  # e.g. http://localhost:11434/v1 for local Ollama typhoon-ocr1.5
+    ocr_vlm_api_key: str = ""
+    ocr_vlm_model: str = ""  # e.g. scb10x/typhoon-ocr1.5-3b or gemini-2.5-flash or gpt-4o-mini
+    ocr_vlm_timeout_seconds: float = 45.0
 
     # LLM Critique Settings (optional — falls back to deterministic bullet critique if unset)
     llm_provider: str = "gemini"

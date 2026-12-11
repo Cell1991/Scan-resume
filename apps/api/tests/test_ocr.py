@@ -269,3 +269,139 @@ def test_large_name_on_header_only_image():
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85)
     assert parse_resume_bytes(buf.getvalue(), "r.jpg").contact.candidate_name == "KITTIPONG WONGSA"
+
+
+# --- PP-OCRv5 neural engine: dark sidebars, pills, bullets, skew, rotation, broken PDFs ---
+
+
+@needs_win_fonts
+def test_canva_dark_sidebar_with_pills_photo_and_bullets():
+    """Dark navy sidebar with white text, skill pills, profile photo, and Thai+EN bullets."""
+    import numpy as np
+
+    W, H = 1654, 2339
+    img = Image.new("RGB", (W, H), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, 540, H], fill=(24, 39, 64))
+    rng = np.random.default_rng(42)
+    img.paste(Image.fromarray(rng.integers(30, 220, (240, 240, 3), dtype=np.uint8)), (150, 80))
+
+    f_sh = ImageFont.truetype(str(WIN_FONTS / "tahomabd.ttf"), 28)
+    f_s = ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 23)
+    f_name = ImageFont.truetype(str(WIN_FONTS / "arialbd.ttf"), 62)
+    f_sub = ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 28)
+    f_sec = ImageFont.truetype(str(WIN_FONTS / "tahomabd.ttf"), 30)
+    f_b = ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 24)
+
+    for txt, font, y in [
+        ("CONTACT", f_sh, 380),
+        ("panupongp66@nu.ac.th", f_s, 430),
+        ("087-819-4290", f_s, 470),
+        ("github.com/panupong-dev", f_s, 510),
+        ("พิษณุโลก, ประเทศไทย", f_s, 550),
+        ("SKILLS", f_sh, 640),
+        ("Python", f_s, 695),
+        ("TypeScript", f_s, 745),
+        ("React / Next.js", f_s, 795),
+        ("PostgreSQL", f_s, 845),
+        ("การศึกษา", f_sh, 940),
+        ("มหาวิทยาลัยนเรศวร", f_s, 990),
+    ]:
+        if y in (695, 745, 795, 845):
+            bb = draw.textbbox((50, y), txt, font=font)
+            draw.rounded_rectangle([bb[0] - 12, bb[1] - 6, bb[2] + 12, bb[3] + 8], radius=10, fill=(45, 74, 118))
+        draw.text((50, y), txt, font=font, fill=(245, 248, 255))
+
+    draw.text((600, 90), "PANUPONG PHAIWAN", font=f_name, fill=(15, 23, 42))
+    draw.text((600, 175), "Full-Stack Developer | นักพัฒนาซอฟต์แวร์", font=f_sub, fill=(100, 116, 139))
+    for txt, font, y in [
+        ("SUMMARY", f_sec, 260),
+        ("เชี่ยวชาญการออกแบบ REST API และปรับปรุงประสิทธิภาพฐานข้อมูล PostgreSQL", f_b, 310),
+        ("EXPERIENCE & PROJECTS", f_sec, 400),
+        ("• พัฒนาระบบตรวจจับข้อความหลอกลวงด้วย Python, FastAPI และ PyTorch", f_b, 455),
+        ("• ลดเวลาประมวลผลลง 42% และรองรับผู้ใช้งานพร้อมกันมากกว่า 10,000 คน", f_b, 495),
+        ("• ออกแบบหน้าเว็บด้วย Next.js, TypeScript และ Tailwind CSS", f_b, 535),
+        ("• ทำงานร่วมกับทีม Agile / Scrum และเขียนชุดทดสอบอัตโนมัติด้วย Pytest", f_b, 575),
+    ]:
+        draw.text((600, y), txt, font=font, fill=(30, 41, 59))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+
+    parsed = parse_resume_bytes(buf.getvalue(), "canva_dark.jpg")
+    assert parsed.metadata.ocr_engine == "ppocr_v5"
+    assert (parsed.metadata.ocr_confidence or 0.0) >= 0.92
+    assert parsed.ats_check.has_multi_column is True
+    assert parsed.contact.candidate_name == "PANUPONG PHAIWAN"
+    assert parsed.contact.email == "panupongp66@nu.ac.th"
+    assert parsed.contact.phone == "087-819-4290"
+    assert parsed.missing_standard_sections == []
+    assert len(parsed.bullets) >= 4
+    for expected in ("พิษณุโลก", "REST API", "PostgreSQL", "Tailwind CSS", "Scrum", "FastAPI"):
+        assert expected in parsed.raw_text
+
+
+@needs_win_fonts
+def test_tilted_shadowed_and_rotated_phone_photo_resume():
+    """90-degree sideways + 2.5-degree skewed + shadowed phone photo is auto-oriented and read."""
+    import numpy as np
+
+    W, H = 1400, 1980
+    img = Image.new("RGB", (W, H), (252, 250, 245))
+    draw = ImageDraw.Draw(img)
+    f_title = ImageFont.truetype(str(WIN_FONTS / "tahomabd.ttf"), 54)
+    f_h = ImageFont.truetype(str(WIN_FONTS / "tahomabd.ttf"), 28)
+    f_b = ImageFont.truetype(str(WIN_FONTS / "tahoma.ttf"), 22)
+
+    for txt, font, y in [
+        ("กนกวรรณ บุญมา (น้ำฝน)", f_title, 90),
+        ("kanokwan.boonma@gmail.com | 089-456-7890", f_b, 175),
+        ("ประวัติการทำงาน", f_h, 245),
+        ("• ออกแบบ Data Pipeline ด้วย Python, SQL และ Docker", f_b, 295),
+        ("การศึกษา", f_h, 370),
+        ("จุฬาลงกรณ์มหาวิทยาลัย", f_b, 415),
+        ("ทักษะความสามารถ", f_h, 485),
+        ("Programming: Python, SQL, C++, C#, TypeScript", f_b, 530),
+    ]:
+        draw.text((100, y), txt, font=font, fill=(25, 25, 30))
+
+    arr = np.asarray(img, dtype=np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    shadow = 1.0 - 0.22 * (xx / W) - 0.14 * (yy / H)
+    arr = np.clip(arr * shadow[..., None], 0, 255).astype(np.uint8)
+    # Tilt 2.5 degrees AND rotate 90 degrees sideways (like a sideways phone photo)
+    photo = Image.fromarray(arr).rotate(2.5, resample=Image.Resampling.BICUBIC, fillcolor=(210, 205, 198))
+    photo = photo.rotate(-90, expand=True)
+
+    buf = io.BytesIO()
+    photo.save(buf, format="JPEG", quality=84)
+
+    parsed = parse_resume_bytes(buf.getvalue(), "phone_photo.jpg")
+    assert parsed.metadata.ocr_engine == "ppocr_v5"
+    assert parsed.contact.email == "kanokwan.boonma@gmail.com"
+    assert parsed.contact.phone == "089-456-7890"
+    assert "กนกวรรณ" in parsed.raw_text
+    assert "C++" in parsed.raw_text
+    assert "C#" in parsed.raw_text
+    assert "จุฬาลงกรณ์มหาวิทยาลัย" in parsed.raw_text
+
+
+@needs_ocr
+def test_scan_endpoint_returns_extracted_text_and_ocr_metadata():
+    resp = client.post(
+        "/api/scan",
+        files={"file": ("resume.png", _resume_png(), "image/png")},
+        data={"job_description": "Python, FastAPI, Docker"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["extractedText"] and "FastAPI" in body["extractedText"]
+    assert body["ocrEngine"] is not None
+    assert body["ocrConfidence"] is None or body["ocrConfidence"] >= 0.85
+
+
+def test_vlm_strip_wrappers_cleans_markdown_and_figure_tags():
+    from app.services.ocr_vlm import _strip_vlm_wrappers
+
+    raw = "```markdown\n# SOMCHAI JAIDEE\n<figure>profile photo</figure>\n**Experience**\n• Built APIs\n```"
+    assert _strip_vlm_wrappers(raw) == "SOMCHAI JAIDEE\nExperience\n• Built APIs"

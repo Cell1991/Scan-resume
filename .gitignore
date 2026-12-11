@@ -31,8 +31,9 @@ env/
 .pytest_cache/
 .ruff_cache/
 
-# OCR language models (download: python apps/api/scripts/download_tessdata.py)
+# OCR language models (download: python apps/api/scripts/download_ocr_models.py)
 apps/api/tessdata/
+apps/api/models/
 
 # IDE
 .vscode/

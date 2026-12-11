@@ -32,12 +32,33 @@ export function ResumeScanner() {
   const [profiles, setProfiles] = useState<CriteriaProfile[]>(DEFAULT_PROFILES);
   const [activeId, setActiveId] = useState<string>(DEFAULT_PROFILES[0].id);
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const loaded = loadActiveCriteria();
     setProfiles(loaded.profiles);
     setActiveId(loaded.activeProfile.id);
   }, []);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const lower = file.name.toLowerCase();
+    const isImage =
+      lower.endsWith(".png") ||
+      lower.endsWith(".jpg") ||
+      lower.endsWith(".jpeg") ||
+      lower.endsWith(".webp");
+    if (!isImage) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   const criteria = profiles.find((p) => p.id === activeId) ?? profiles[0];
 
@@ -64,7 +85,14 @@ export function ResumeScanner() {
       setFileError("กรุณาเลือกไฟล์เรซูเม่ก่อน");
       return;
     }
-    setStage({ kind: "scanning", step: "อ่านข้อความ → ดึงทักษะ → ตรวจตามเกณฑ์", progress: 62 });
+    const isImage = previewUrl !== null;
+    setStage({
+      kind: "scanning",
+      step: isImage
+        ? "วิเคราะห์ภาพด้วย Neural OCR → อ่านข้อความทุกตัวอักษร → ตรวจตามเกณฑ์"
+        : "อ่านข้อความ → ดึงทักษะ → ตรวจตามเกณฑ์",
+      progress: 62,
+    });
 
     try {
       const report = await scanResume(
@@ -124,24 +152,36 @@ export function ResumeScanner() {
             </p>
           )}
           {file && (
-            <div className="flex items-center gap-3 rounded-[10px] border border-line px-3 py-2.5">
-              <FileBadge name={file.name} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-semibold">{file.name}</div>
-                <div className="text-xs text-muted">
-                  {formatFileMeta(file)}
-                  {stage.kind === "done" && " · สแกนแล้ว"}
+            <div className="flex flex-col gap-2.5 rounded-[10px] border border-line p-3">
+              <div className="flex items-center gap-3">
+                <FileBadge name={file.name} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold">{file.name}</div>
+                  <div className="text-xs text-muted">
+                    {formatFileMeta(file)}
+                    {stage.kind === "done" && " · สแกนแล้ว"}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={removeFile}
+                  disabled={scanning}
+                  aria-label="ลบไฟล์"
+                  className="flex size-11 cursor-pointer items-center justify-center rounded-lg hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <X className="size-4.5 text-muted" aria-hidden />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={removeFile}
-                disabled={scanning}
-                aria-label="ลบไฟล์"
-                className="flex size-11 cursor-pointer items-center justify-center rounded-lg hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <X className="size-4.5 text-muted" aria-hidden />
-              </button>
+              {previewUrl && (
+                <div className="overflow-hidden rounded-lg border border-line-soft bg-page">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewUrl}
+                    alt={`ตัวอย่างภาพ ${file.name}`}
+                    className="max-h-64 w-full object-contain"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>

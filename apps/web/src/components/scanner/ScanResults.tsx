@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, FileText, X } from "lucide-react";
 import { saveScanHistory } from "@/lib/api";
 import type { ScanReport, TipLevel } from "@/types/scan";
 
@@ -93,7 +93,9 @@ export function ScanResults({
 }) {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
-  const { score, atsPassed, metrics, info, matched, missing, tips } = report;
+  const [textExpanded, setTextExpanded] = useState(Boolean(report.ocrEngine));
+  const [copiedText, setCopiedText] = useState(false);
+  const { score, atsPassed, metrics, info, matched, missing, tips, extractedText, ocrEngine, ocrConfidence } = report;
   const skillGroups = groupSkills(report);
   // Design shows per-group Hard/Soft bars in place of the combined keyword bar.
   const bars =
@@ -235,6 +237,27 @@ export function ScanResults({
         </div>
       </div>
 
+      {/* extracted full text inspector (especially helpful to verify every OCR character) */}
+      {extractedText && extractedText.trim().length > 0 && (
+        <ExtractedTextCard
+          text={extractedText}
+          ocrEngine={ocrEngine}
+          ocrConfidence={ocrConfidence}
+          expanded={textExpanded}
+          onToggle={() => setTextExpanded((prev) => !prev)}
+          copied={copiedText}
+          onCopy={async () => {
+            try {
+              await navigator.clipboard.writeText(extractedText);
+              setCopiedText(true);
+              window.setTimeout(() => setCopiedText(false), 2000);
+            } catch {
+              // clipboard unavailable in restricted context
+            }
+          }}
+        />
+      )}
+
       {/* suggestions */}
       <div className={`${card} gap-1`}>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -307,6 +330,102 @@ export function ScanResults({
               : "บันทึกผู้สมัคร"}
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+function formatEngineBadge(engine: string): string {
+  if (engine === "ppocr_v5") return "PP-OCRv5 Neural";
+  if (engine.startsWith("hybrid:")) return `Hybrid Vision AI`;
+  if (engine.startsWith("vlm_")) return "Vision AI";
+  if (engine === "tesseract") return "Tesseract";
+  return engine;
+}
+
+function ExtractedTextCard({
+  text,
+  ocrEngine,
+  ocrConfidence,
+  expanded,
+  onToggle,
+  copied,
+  onCopy,
+}: {
+  text: string;
+  ocrEngine?: string | null;
+  ocrConfidence?: number | null;
+  expanded: boolean;
+  onToggle: () => void;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  const lines = text.split("\n").filter((ln) => ln.trim().length > 0);
+  const charCount = text.length;
+
+  return (
+    <div className={`${card} gap-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <FileText className="size-4.5 text-ink-2" aria-hidden />
+          <h2 className="text-base font-semibold">
+            {ocrEngine ? "ข้อความที่อ่านได้จากภาพ (OCR)" : "ข้อความที่ดึงได้จากเอกสาร"}
+          </h2>
+          {ocrEngine && (
+            <span className="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent tabular-nums">
+              {formatEngineBadge(ocrEngine)}
+              {typeof ocrConfidence === "number" && ` · ${(ocrConfidence * 100).toFixed(1)}%`}
+            </span>
+          )}
+        </div>
+        <div className="no-print flex items-center gap-2">
+          <span className="text-xs text-muted tabular-nums">
+            {lines.length} บรรทัด · {charCount.toLocaleString("th-TH")} ตัวอักษร
+          </span>
+          <button
+            type="button"
+            onClick={onCopy}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-field bg-white px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-page focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:outline-none"
+          >
+            {copied ? (
+              <>
+                <Check className="size-3.5 text-ok" aria-hidden />
+                คัดลอกแล้ว
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" aria-hidden />
+                คัดลอก
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-field bg-white px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-page focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:outline-none"
+          >
+            {expanded ? (
+              <>
+                ย่อ
+                <ChevronUp className="size-3.5" aria-hidden />
+              </>
+            ) : (
+              <>
+                ดูทั้งหมด
+                <ChevronDown className="size-3.5" aria-hidden />
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`overflow-y-auto rounded-[10px] border border-line-soft bg-page/70 px-4 py-3 text-[14px] leading-[1.75] text-ink whitespace-pre-wrap break-words transition-[max-height] duration-200 ${
+          expanded ? "max-h-[460px]" : "max-h-36"
+        }`}
+      >
+        {text}
       </div>
     </div>
   );

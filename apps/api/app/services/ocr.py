@@ -1,18 +1,20 @@
-"""OCR fallback for image-only PDF pages and image resumes.
+"""Multi-tier OCR engine for scanned PDFs, broken-encoding PDFs, and image resumes.
 
-Uses the Tesseract engine bundled inside PyMuPDF, so only the language models
-(*.traineddata) are required: run `python scripts/download_tessdata.py` once.
+Engine hierarchy (controlled by `OCR_ENGINE`, default `"auto"`):
+1. **PP-OCRv5 Neural Dual-Model Engine** (`ocr_ppocr.py`, default in `"auto"`):
+   - Document orientation (PP-LCNet 0/90/180/270 deg) + fine skew deskewing
+   - High-recall text detection (`PP-OCRv5_server_det`) for dark sidebars, colored pills,
+     display fonts, and small text
+   - Dual Thai + English recognition (`th_PP-OCRv5_mobile_rec` + `en_PP-OCRv5_mobile_rec`)
+     with CTC-frame-aligned word-level English repair inside mixed Thai+English lines
+   - Visual bullet recovery & column-aware reading-order reconstruction
+2. **Optional Vision-LLM OCR** (`ocr_vlm.py`, used when `OCR_ENGINE` is `"vlm"` or `"hybrid"`,
+   or when `OCR_VLM_BASE_URL` is explicitly configured for local Ollama Typhoon-OCR / vLLM).
+3. **Legacy Tesseract Fallback** (PyMuPDF built-in Tesseract when neural models are unavailable
+   or `OCR_ENGINE="tesseract"`).
 
-Pipeline per page:
-1. Render at a resolution Tesseract likes (long side ~3000 px).
-2. Blank out photos (profile pictures OCR into junk characters).
-3. Full-page OCR with Thai + English.
-4. Re-read lines where English text was misread as Thai, using English only.
-5. Re-read inked regions the full-page pass skipped (Tesseract's layout analysis
-   drops very large display text, e.g. a name heading, sitting beside small text).
-
-Output is PyMuPDF-style text blocks in page coordinates, so the existing layout
-logic (columns, header/footer zones, reading order) keeps working.
+Output is PyMuPDF-style text blocks in page coordinates + a PyMuPDF-style `page_dict`
+(with optional `_ocr_meta` describing engine, confidence, orientation, and skew).
 """
 
 from collections import deque
@@ -22,13 +24,18 @@ import os
 from pathlib import Path
 import re
 from typing import Any
-import unicodedata
 
 import fitz  # PyMuPDF
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 from app.core.config import get_settings
+from app.services.ocr_ppocr import (
+    get_ppocr_engine,
+    normalize_ocr_line,
+    resolve_ppocr_models_dir,
+)
+from app.services.ocr_vlm import is_vlm_ocr_configured, ocr_image_with_vlm
 
 TextBlock = tuple[float, float, float, float, str]
 Rect = tuple[float, float, float, float]
@@ -36,7 +43,9 @@ Rect = tuple[float, float, float, float]
 _API_ROOT = Path(__file__).resolve().parents[2]
 _IMAGE_DPI = 300
 _MAX_UPLOAD_LONG_SIDE = 5000  # cap huge phone photos before anything else
-_TARGET_LONG_SIDE_PX = 3000  # ~10pt text ends up ~40 px tall: Tesseract's sweet spot
+_TARGET_LONG_SIDE_PX = 3000  # Tesseract sweet spot
+_PPOCR_MIN_LONG_SIDE_PX = 1800
+_PPOCR_MAX_LONG_SIDE_PX = 2800
 _MAX_LONG_SIDE_PX = 4500
 _MIN_ZOOM = _IMAGE_DPI / 72
 
@@ -44,33 +53,29 @@ _MAX_LINE_REREADS = 20
 _LARGE_LINE_RATIO = 1.8  # a line this many times taller than the median is display text
 _TARGET_LINE_PX = 64  # row height Tesseract reads most reliably
 _LARGE_REREAD_PX = 120  # Thai marks above/below the line vanish if shrunk further
-_ABSOLUTE_LARGE_LINE_PX = 75  # rendered cap-height box: body text ~30-40 px, headings ~55, names 80+
+_ABSOLUTE_LARGE_LINE_PX = 75
 _MAX_REGION_REREADS = 10
 
 # Tesseract emits SARA AM as NIKHAHIT + SARA AA, sometimes split across lines.
 _SARA_AM_RE = re.compile("ํ\\s*า")
-_THAI_RUN_RE = re.compile(r"[฀-๿]+")
+_THAI_RUN_RE = re.compile(r"[\u0e00-\u0e7f]+")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 _ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
-# A Thai digit touching a Thai letter ("๒สทนด๐ทย") never happens in real Thai text.
 _THAI_DIGIT_IN_WORD_RE = re.compile(r"[\u0e01-\u0e4e][\u0e50-\u0e59]|[\u0e50-\u0e59][\u0e01-\u0e4e]")
 _EMAIL_OR_URL_HINT_RE = re.compile(r"@|www|\.(?:com|net|org|io|dev|ac|co|th)\b|/", re.IGNORECASE)
 _ALNUM_RE = re.compile(r"[0-9A-Za-zก-ฮ]")
-# Round bullet glyphs that Tesseract reads as Thai digits or stray symbols.
 _BULLET_ONLY_RE = re.compile(r"^\s*[๑๐•●©®¢«°·eo*]\s*$")
-# Thai numbered lists use "๑." with a period; a bare "๑ " / "๑Built" is a misread bullet.
 _LEADING_THAI_BULLET_RE = re.compile(r"^\s*[๑๐](?:\s+(?=\S)|(?=[A-Za-z0-9\"“(]))")
-# "e Added ..." / "o Built ...": a misread bullet, trusted only inside a bulleted list.
 _LEADING_LATIN_BULLET_RE = re.compile(r"^\s*[eo©®¢]\s+(?=[A-Z])")
 
 
 class OcrUnavailableError(RuntimeError):
-    """Raised when OCR is disabled or no language models are installed."""
+    """Raised when OCR is disabled or no OCR backend/models are installed."""
 
 
 @lru_cache
 def _resolve_ocr_config() -> tuple[str, str] | None:
-    """Return (tessdata_dir, language_string), or None if OCR cannot run."""
+    """Return (tessdata_dir, language_string) for Tesseract fallback, or None."""
     cfg = get_settings()
     if not cfg.ocr_enabled:
         return None
@@ -93,8 +98,30 @@ def _resolve_ocr_config() -> tuple[str, str] | None:
     return None
 
 
+def _resolve_ppocr_dir(auto_download: bool | None = None) -> Path | None:
+    cfg = get_settings()
+    if not cfg.ocr_enabled:
+        return None
+    allow_dl = cfg.ocr_auto_download_models if auto_download is None else auto_download
+    return resolve_ppocr_models_dir(configured_dir=cfg.ocr_models_dir, auto_download=allow_dl)
+
+
 def is_ocr_available() -> bool:
-    return _resolve_ocr_config() is not None
+    cfg = get_settings()
+    if not cfg.ocr_enabled:
+        return False
+    mode = cfg.ocr_engine.lower().strip()
+    if mode == "tesseract":
+        return _resolve_ocr_config() is not None
+    if mode == "ppocr":
+        return _resolve_ppocr_dir(auto_download=False) is not None
+    if mode == "vlm":
+        return is_vlm_ocr_configured(cfg) or _resolve_ppocr_dir(auto_download=False) is not None
+    return (
+        _resolve_ppocr_dir(auto_download=False) is not None
+        or is_vlm_ocr_configured(cfg)
+        or _resolve_ocr_config() is not None
+    )
 
 
 def clean_ocr_text(text: str) -> str:
@@ -104,13 +131,126 @@ def clean_ocr_text(text: str) -> str:
 # --------------------------------------------------------------------------- public API
 
 
-def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
-    """OCR one page.
+def _render_page_for_neural_ocr(page: fitz.Page) -> Image.Image:
+    """Render page to a sharp RGB PIL Image suited for PP-OCRv5 / VLM.
 
-    Returns text blocks (x0, y0, x1, y1, text) in page coordinates, plus a
-    PyMuPDF-style "dict" (blocks → lines → spans with font sizes) for callers
-    that need typography, such as candidate-name detection.
+    When a page wraps a single high-res uploaded image, prefer its native pixel
+    dimensions (clamped safely) to avoid unnecessary double-resampling blur.
     """
+    rect = page.rect
+    long_side = max(rect.width, rect.height, 1.0)
+    target = _PPOCR_MAX_LONG_SIDE_PX
+
+    images = page.get_images(full=True)
+    if len(images) == 1:
+        # images[0] = (xref, smask, width, height, ...)
+        native_long = max(int(images[0][2]), int(images[0][3]), 1)
+        target = min(_PPOCR_MAX_LONG_SIDE_PX, max(_PPOCR_MIN_LONG_SIDE_PX, native_long))
+    else:
+        target = min(_PPOCR_MAX_LONG_SIDE_PX, max(_PPOCR_MIN_LONG_SIDE_PX, round(long_side * _MIN_ZOOM)))
+
+    zoom = target / long_side
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False, colorspace=fitz.csRGB)
+    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+
+def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
+    """OCR one page using the best configured engine (PP-OCRv5 -> optional VLM -> Tesseract).
+
+    Returns text blocks `(x0, y0, x1, y1, text)` in page coordinates plus a PyMuPDF-style
+    `page_dict` containing typography and an `_ocr_meta` dictionary.
+    """
+    cfg = get_settings()
+    if not cfg.ocr_enabled:
+        raise OcrUnavailableError("OCR is disabled")
+
+    mode = cfg.ocr_engine.lower().strip() or "auto"
+
+    if mode == "tesseract":
+        return _ocr_page_tesseract(page)
+
+    if mode == "vlm":
+        if is_vlm_ocr_configured(cfg):
+            try:
+                img = _render_page_for_neural_ocr(page)
+                blocks, page_dict, engine_name = ocr_image_with_vlm(img, page.rect, cfg)
+                page_dict["_ocr_meta"] = {
+                    "engine": engine_name,
+                    "confidence": 0.99 if blocks else 0.0,
+                    "orientation_deg": 0,
+                    "skew_deg": 0.0,
+                    "effective_page_size": (float(page.rect.width), float(page.rect.height)),
+                }
+                return blocks, page_dict
+            except Exception:
+                pass
+        # Fallback to PP-OCRv5 then Tesseract
+        mode = "auto"
+
+    # Try PP-OCRv5 neural engine (used by "auto", "ppocr", and "hybrid")
+    models_dir = _resolve_ppocr_dir()
+    ppocr_result: tuple[list[TextBlock], dict[str, Any]] | None = None
+
+    if models_dir is not None:
+        img = _render_page_for_neural_ocr(page)
+        engine = get_ppocr_engine(models_dir)
+        out = engine.ocr_image(img, page.rect, languages=cfg.ocr_languages)
+        out.page_dict["_ocr_meta"] = {
+            "engine": "ppocr_v5",
+            "confidence": out.mean_confidence,
+            "orientation_deg": out.orientation_deg,
+            "skew_deg": out.skew_deg,
+            "effective_page_size": out.effective_page_size,
+        }
+        ppocr_result = (out.text_blocks, out.page_dict)
+
+        # Optional VLM refinement in "hybrid" mode, or when local VLM server (e.g. Ollama Typhoon-OCR) is set
+        use_vlm_refine = (
+            (mode == "hybrid" and is_vlm_ocr_configured(cfg))
+            or (mode == "auto" and bool(cfg.ocr_vlm_base_url.strip()))
+        )
+        if use_vlm_refine:
+            try:
+                vlm_blocks, vlm_dict, engine_name = ocr_image_with_vlm(img, page.rect, cfg)
+                if vlm_blocks:
+                    # Keep PP-OCRv5 typography/name hints if VLM succeeded
+                    vlm_dict["_ocr_meta"] = {
+                        "engine": f"hybrid:{engine_name}",
+                        "confidence": max(0.99, out.mean_confidence),
+                        "orientation_deg": out.orientation_deg,
+                        "skew_deg": out.skew_deg,
+                        "effective_page_size": out.effective_page_size,
+                    }
+                    return vlm_blocks, vlm_dict
+            except Exception:
+                pass
+
+        return ppocr_result
+
+    if mode == "ppocr":
+        raise OcrUnavailableError("PP-OCRv5 ONNX models not found")
+
+    # If user configured VLM without PP-OCRv5 models installed, try VLM before Tesseract
+    if is_vlm_ocr_configured(cfg):
+        try:
+            img = _render_page_for_neural_ocr(page)
+            blocks, page_dict, engine_name = ocr_image_with_vlm(img, page.rect, cfg)
+            page_dict["_ocr_meta"] = {
+                "engine": engine_name,
+                "confidence": 0.99 if blocks else 0.0,
+                "orientation_deg": 0,
+                "skew_deg": 0.0,
+                "effective_page_size": (float(page.rect.width), float(page.rect.height)),
+            }
+            return blocks, page_dict
+        except Exception:
+            pass
+
+    return _ocr_page_tesseract(page)
+
+
+def _ocr_page_tesseract(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
+    """Legacy PyMuPDF + Tesseract OCR fallback."""
     resolved = _resolve_ocr_config()
     if resolved is None:
         raise OcrUnavailableError("OCR language data not found")
@@ -130,7 +270,7 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
     for extra in _reread_fragmented_rows(ctx, blocks, language):
         _place_block(blocks, extra)
     if "eng" in language.split("+") and language != "eng":
-        _reread_garbled_emails(ctx, blocks)  # first: needs the original character boxes
+        _reread_garbled_emails(ctx, blocks)
         _reread_misread_english_lines(ctx, blocks)
     for extra in _read_skipped_regions(ctx, blocks, language):
         _place_block(blocks, extra)
@@ -141,12 +281,12 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
 
     text_blocks: list[TextBlock] = []
     for block in blocks:
-        text = "\n".join(line["text"] for line in block["lines"] if line["text"].strip())
+        text = "\n".join(normalize_ocr_line(line["text"]) for line in block["lines"] if line["text"].strip())
         if text.strip():
             x0, y0, x1, y1 = block["bbox"]
             text_blocks.append((x0, y0, x1, y1, text + "\n"))
 
-    page_dict = {
+    page_dict: dict[str, Any] = {
         "blocks": [
             {
                 "type": 0,
@@ -157,7 +297,14 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
                 ],
             }
             for block in blocks
-        ]
+        ],
+        "_ocr_meta": {
+            "engine": "tesseract",
+            "confidence": None,
+            "orientation_deg": 0,
+            "skew_deg": 0.0,
+            "effective_page_size": (float(rect.width), float(rect.height)),
+        },
     }
     return text_blocks, page_dict
 
@@ -165,8 +312,7 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
 def image_to_pdf_document(content: bytes) -> fitz.Document:
     """Wrap an uploaded image (PNG/JPEG/WebP) as a one-page PDF at 300 DPI.
 
-    Applies EXIF rotation (phone photos), flattens transparency and caps the size.
-    Upscaling for OCR happens later, at render time, in `ocr_page`.
+    Applies EXIF rotation (phone photos), flattens transparency and caps extreme sizes.
     """
     with Image.open(io.BytesIO(content)) as img:
         img = ImageOps.exif_transpose(img)
@@ -192,7 +338,7 @@ def image_to_pdf_document(content: bytes) -> fitz.Document:
     return fitz.open(stream=pdf_bytes, filetype="pdf")
 
 
-# --------------------------------------------------------------------------- OCR core
+# --------------------------------------------------------------------------- Tesseract core & helpers
 
 
 class _OcrContext:
@@ -231,14 +377,6 @@ class _OcrContext:
         max_line_px: float | None = None,
         thin: bool = False,
     ) -> list[dict[str, Any]]:
-        """OCR the part of the page image under `area`; return blocks in page coordinates.
-
-        `max_line_px`: when the area holds one row of very large text, shrink it so
-        the row is at most this tall. Tesseract misreads or drops glyphs much
-        taller than ~60 px ("Kanokwan" -> "(ล"), but reads them fine scaled down.
-        `thin`: lighten very heavy strokes (Impact, Black weights) that Tesseract
-        does not recognise as letters at all.
-        """
         px = self.to_px(tuple(area), pad=pad_px)
         if px[2] - px[0] < 4 or px[3] - px[1] < 4:
             return []
@@ -299,7 +437,7 @@ class _OcrContext:
 
 
 def _merge_same_row_lines(block: dict[str, Any]) -> None:
-    """Join pieces Tesseract split on one row ("ธน" + "ากรวงศ์สา", "พิมพ์ชนก" + "รัตนกุล")."""
+    """Join pieces Tesseract split on one row."""
     rows: list[list[dict[str, Any]]] = []
     for line in sorted(block["lines"], key=lambda l: l["bbox"][1]):
         y0, y1 = line["bbox"][1], line["bbox"][3]
@@ -322,7 +460,7 @@ def _merge_same_row_lines(block: dict[str, Any]) -> None:
         for line in row[1:]:
             h = max(current["bbox"][3] - current["bbox"][1], line["bbox"][3] - line["bbox"][1])
             gap = line["bbox"][0] - current["bbox"][2]
-            if gap > 1.5 * h:  # far apart: separate items on the same row (name ... date)
+            if gap > 1.5 * h:
                 merged.append(current)
                 current = dict(line)
                 continue
@@ -337,12 +475,7 @@ def _merge_same_row_lines(block: dict[str, Any]) -> None:
 
 
 def _mask_photos(img: Image.Image, cell: int = 16) -> Image.Image:
-    """Paint photographic regions white.
-
-    A region counts as a photo when it is a large patch of mid-tone or saturated
-    pixels with many distinct colours. Text, rules and flat colour banners have
-    few colours, so they are kept.
-    """
+    """Paint photographic regions white for Tesseract fallback."""
     rgb = np.asarray(img, dtype=np.uint8)
     h, w = rgb.shape[:2]
     gh, gw = h // cell, w // cell
@@ -356,17 +489,15 @@ def _mask_photos(img: Image.Image, cell: int = 16) -> Image.Image:
 
     out = img
     for gy0, gx0, gy1, gx1 in _components(frac > 0.5):
-        if gy1 - gy0 < 4 or gx1 - gx0 < 4:  # under ~64 px: icons/bullets, leave them
+        if gy1 - gy0 < 4 or gx1 - gx0 < 4:
             continue
         y0, x0, y1, x1 = gy0 * cell, gx0 * cell, gy1 * cell, gx1 * cell
-        patch = rgb[y0:y1, x0:x1] >> 4  # 16 levels per channel
+        patch = rgb[y0:y1, x0:x1] >> 4
         colours = np.unique(
             (patch[..., 0].astype(np.int32) << 8) | (patch[..., 1].astype(np.int32) << 4) | patch[..., 2]
         ).size
-        if colours < 150:  # flat banner / shaded box with text: keep
+        if colours < 150:
             continue
-        # The photo edge rarely lines up with the cell grid: take in neighbouring
-        # cells that are partly photo so no sliver is left to OCR into junk.
         if gy0 > 0 and frac[gy0 - 1, gx0:gx1].max() > 0.1:
             y0 -= cell
         if gy1 < gh and frac[gy1, gx0:gx1].max() > 0.1:
@@ -382,7 +513,6 @@ def _mask_photos(img: Image.Image, cell: int = 16) -> Image.Image:
 
 
 def _components(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """Bounding boxes (y0, x0, y1, x1; end-exclusive) of 8-connected True regions."""
     seen = np.zeros_like(mask, dtype=bool)
     h, w = mask.shape
     boxes = []
@@ -405,17 +535,7 @@ def _components(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
     return boxes
 
 
-# --------------------------------------------------------------------------- repair passes
-
-
 def _looks_like_misread_english(text: str) -> bool:
-    """True when a line's Thai characters are almost certainly misread English.
-
-    Signs of junk Thai: Thai digits inside Thai words ("๒สทนด๐ทย" for an email),
-    Thai next to '@' / '.com' / '/', or Thai glued to Latin letters or digits
-    ("ลmobile", "โทล1"). Genuine Thai words in a mixed line ("พัฒนา REST API")
-    stand on their own, separated by spaces, so they are left alone.
-    """
     thai_runs = list(_THAI_RUN_RE.finditer(text))
     if not thai_runs:
         return False
@@ -432,26 +552,19 @@ def _looks_like_misread_english(text: str) -> bool:
         after = text[m.end()] if m.end() < len(text) else " "
         glued = bool(_ASCII_ALNUM_RE.match(before) or _ASCII_ALNUM_RE.match(after))
         if not glued and len(m.group()) >= 3:
-            return False  # a free-standing Thai word: real Thai content
+            return False
     return True
 
 
-# OCR sometimes puts a space after "@" ("...66@ ทน.ลอ๐.ไท"): allow one.
 _EMAIL_TOKEN_RE = re.compile(r"\S*@ ?\S+")
 
 
 def _reread_garbled_emails(ctx: _OcrContext, blocks: list[dict[str, Any]]) -> None:
-    """Re-read e-mail tokens holding non-ASCII ("panupongpé66@nu.ac.th") on their own.
-
-    Addresses are ASCII in practice, so an accented or Thai letter inside one is an
-    OCR error. Reading just that token's box in English usually fixes it, where
-    re-reading the whole line (phone | email | github) does not.
-    """
     for block in blocks:
         for line in block["lines"]:
             chars = line.get("chars") or []
             if len(chars) != len(line["text"]):
-                continue  # text was replaced by a later pass; boxes no longer line up
+                continue
             for m in list(_EMAIL_TOKEN_RE.finditer(line["text"])):
                 token = m.group().strip("|,;()")
                 if token.isascii() or ctx.rereads >= _MAX_LINE_REREADS:
@@ -493,12 +606,6 @@ def _reread_fragmented_rows(
     blocks: list[dict[str, Any]],
     language: str,
 ) -> list[dict[str, Any]]:
-    """Re-read clusters of tiny overlapping lines.
-
-    Right-aligned bold text such as "Jun 2023 - Present" sometimes comes back as
-    "Jun / 2023 - 5 / t / an / mene": several short lines piled into one spot.
-    Read just that spot again, where it is usually recognised whole.
-    """
     lines = [(block, line) for block in blocks for line in block["lines"]]
     groups: list[list[int]] = []
     assigned: dict[int, int] = {}
@@ -508,7 +615,7 @@ def _reread_fragmented_rows(
         for j in range(i):
             if fitz.Rect(lines[j][1]["bbox"]).intersects(ra) and j in assigned:
                 g = assigned[j]
-                if i in assigned and assigned[i] != g:  # merge two groups
+                if i in assigned and assigned[i] != g:
                     old = assigned[i]
                     for k in groups[old]:
                         assigned[k] = g
@@ -527,7 +634,7 @@ def _reread_fragmented_rows(
             continue
         members = [lines[k] for k in group]
         if sum(len(line["text"]) for _, line in members) / len(members) > 8:
-            continue  # normal lines, just close together
+            continue
         area = fitz.Rect(members[0][1]["bbox"])
         for _, line in members:
             area |= fitz.Rect(line["bbox"])
@@ -539,7 +646,7 @@ def _reread_fragmented_rows(
         old_text = " ".join(line["text"] for _, line in sorted(members, key=lambda m: m[1]["bbox"][0]))
         new_text = " ".join(l["text"] for l in new_lines)
         if _looks_like_misread_english(new_text) or _text_score(new_text) < 0.6 * _text_score(old_text):
-            continue  # junk, or lost most of the text: keep the pieces we had
+            continue
         for block, line in members:
             if line in block["lines"]:
                 block["lines"].remove(line)
@@ -549,12 +656,10 @@ def _reread_fragmented_rows(
 
 
 _CLEAN_LATIN_RE = re.compile(r"^[A-Za-z][A-Za-z'.&-]*(?: [A-Za-z][A-Za-z'.&-]*)*$")
-# Thai vowel/tone marks are combining characters, which \w does not match: list them.
 _SYMBOL_RE = re.compile(r"[^\w\s\u0e00-\u0e7f.,'@/:()&+|•%-]")
 
 
 def _text_score(text: str) -> float:
-    """Rough readability: recognised characters minus junk symbols and junk Thai."""
     score = len(_ALNUM_RE.findall(text)) - 3 * len(_SYMBOL_RE.findall(text))
     if _looks_like_misread_english(text):
         score -= 15
@@ -562,7 +667,6 @@ def _text_score(text: str) -> float:
 
 
 def _is_clean_latin_phrase(text: str) -> bool:
-    """'KITTIPONG WONGSA', 'Kanokwan Boonma': letters only, sane casing, vowels present."""
     if not _CLEAN_LATIN_RE.match(text) or len(_LATIN_RE.findall(text)) < 4:
         return False
     for word in text.split():
@@ -570,27 +674,19 @@ def _is_clean_latin_phrase(text: str) -> bool:
         if len(letters) >= 3 and not re.search(r"[AEIOUYaeiouy]", letters):
             return False
         if not (letters.isupper() or letters.islower() or letters[0].isupper() and letters[1:].islower()):
-            return False  # "UszUnis"-style casing comes from misread Thai glyphs
+            return False
     return True
 
 
 def _band_limit(area: fitz.Rect, ctx: "_OcrContext") -> float | None:
-    """Downscale target for a single row of large text, None for normal-sized areas."""
     height_px = area.height * ctx.zoom
     return _TARGET_LINE_PX * 1.6 if height_px > _TARGET_LINE_PX * 2 else None
 
 
 def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language: str) -> None:
-    """Re-read display-size lines (names, banners) scaled down, in both scripts.
-
-    Very large glyphs are often misread: English names come back as Thai
-    ("KITTIPONG WONGSA" -> "พอพรรค") or with the first letters lost. A scaled-down
-    re-read fixes most; an English-only read catches the Thai-for-English case.
-    """
     heights = sorted(l["bbox"][3] - l["bbox"][1] for b in blocks for l in b["lines"])
     if not heights:
         return
-    # Few lines (a header-only image): the median is unreliable, use the smallest.
     median = heights[len(heights) // 2] if len(heights) >= 3 else heights[0]
     want_eng = "eng" in language.split("+") and language != "eng"
 
@@ -602,7 +698,6 @@ def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language
             if not (relatively_large or absolutely_large) or ctx.rereads >= _MAX_LINE_REREADS:
                 continue
             ctx.rereads += 1
-            # Re-read the whole row: OCR may have split it ("(ล" + "nokwan BOONMA").
             area = fitz.Rect(line["bbox"])
             row_mates = []
             for other_block in blocks:
@@ -624,7 +719,6 @@ def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language
             row_mates.sort(key=lambda bo: bo[1]["bbox"][0])
             pieces = sorted([line, *(o for _, o in row_mates)], key=lambda l: l["bbox"][0])
             original = " ".join(l["text"] for l in pieces)
-            # Tiny junk beside the line ('a', '7— |') must not make a good line lose.
             candidates = [line["text"], original, read_as(language)]
             if max(map(_text_score, candidates)) < 4:
                 candidates.append(read_as(language, thin=True))
@@ -633,8 +727,6 @@ def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language
                 len(_LATIN_RE.findall(best)) >= 3 or not _is_plausible_thai_display(best)
             ):
                 english = read_as("eng")
-                # A Thai reading of display text that reads as a clean English
-                # phrase when forced to English was English all along.
                 if _is_clean_latin_phrase(english) and not _is_plausible_thai_display(best):
                     best = english
             if best == line["text"]:
@@ -654,14 +746,10 @@ def _reread_large_lines(ctx: _OcrContext, blocks: list[dict[str, Any]], language
 
 
 def _is_plausible_thai_display(text: str) -> bool:
-    """Real Thai display text: mostly Thai letters, words of sensible length."""
     thai = sum(len(m.group()) for m in _THAI_RUN_RE.finditer(text))
     other = len(re.sub(r"[\s\u0e00-\u0e7f]", "", text))
     if thai < 4 or other > thai * 0.3:
         return False
-    # Junk Thai from Latin glyphs is short ("พอพรรค" for 16 Latin letters): compare
-    # character count with the ink width the line occupies... approximated by
-    # requiring at least one Thai vowel or tone mark, which junk usually lacks.
     return bool(re.search(r"[\u0e30-\u0e3a\u0e40-\u0e4e]", text))
 
 
@@ -671,7 +759,6 @@ def _read_skipped_regions(
     language: str,
     cell: int = 16,
 ) -> list[dict[str, Any]]:
-    """OCR inked areas that no recognised line covers (e.g. a large name heading)."""
     gray = np.asarray(ctx.img.convert("L"))
     residual = gray < 128
     for block in blocks:
@@ -685,7 +772,6 @@ def _read_skipped_regions(
         return []
     ink = residual[: gh * cell, : gw * cell].reshape(gh, cell, gw, cell).sum(axis=(1, 3))
     inked = ink >= cell
-    # Bridge letter/word gaps so "PANUPONG PHAIWAN" is one region, not four.
     bridged = inked.copy()
     for shift in (1, 2, 3):
         bridged[:, shift:] |= inked[:, :-shift]
@@ -693,7 +779,6 @@ def _read_skipped_regions(
     candidates = []
     for gy0, gx0, gy1, gx1 in _components(bridged):
         real = inked[gy0:gy1, gx0:gx1]
-        # Need some height (skips horizontal rules) and width (skips stray specks).
         if gy1 - gy0 < 2 or gx1 - gx0 < 3 or not real.any():
             continue
         candidates.append((int(ink[gy0:gy1, gx0:gx1].sum()), (gx0 * cell, gy0 * cell, gx1 * cell, gy1 * cell)))
@@ -701,8 +786,6 @@ def _read_skipped_regions(
     found: list[dict[str, Any]] = []
     for _, px in sorted(candidates, reverse=True)[:_MAX_REGION_REREADS]:
         area = ctx.to_pts(px)
-        # Lines the region touches were probably read badly too ("Jun / 2023 - 5 / t"):
-        # take them out and re-read the whole band together.
         touch = fitz.Rect(area.x0 - 8, area.y0 - 2, area.x1 + 8, area.y1 + 2)
         taken: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for block in blocks:
@@ -713,19 +796,19 @@ def _read_skipped_regions(
         old_alnum = sum(len(_ALNUM_RE.findall(line["text"])) for _, line in taken)
 
         def attempt(thin: bool) -> tuple[list[dict[str, Any]], int]:
-            found = ctx.read(area, language, pad_px=12, max_line_px=_band_limit(area, ctx), thin=thin)
-            for block in found:
+            found_inner = ctx.read(area, language, pad_px=12, max_line_px=_band_limit(area, ctx), thin=thin)
+            for block in found_inner:
                 block["lines"] = [
                     line for line in block["lines"] if len(_ALNUM_RE.findall(line["text"])) >= 2
                 ]
-            found = [b for b in found if b["lines"]]
-            return found, sum(len(_ALNUM_RE.findall(l["text"])) for b in found for l in b["lines"])
+            found_inner = [b for b in found_inner if b["lines"]]
+            return found_inner, sum(len(_ALNUM_RE.findall(l["text"])) for b in found_inner for l in b["lines"])
 
         reread, new_alnum = attempt(thin=False)
         if new_alnum <= old_alnum:
-            reread, new_alnum = attempt(thin=True)  # very heavy display fonts
+            reread, new_alnum = attempt(thin=True)
         if new_alnum <= old_alnum:
-            continue  # no better than what we had: keep the original lines
+            continue
         for block, line in taken:
             if line in block["lines"]:
                 block["lines"].remove(line)
@@ -735,11 +818,6 @@ def _read_skipped_regions(
 
 
 def _place_block(blocks: list[dict[str, Any]], extra: dict[str, Any]) -> None:
-    """Put re-read lines into the existing block that spans their row, else add a new block.
-
-    Keeps reading order natural: a re-read "Jun 2023 - Present" lands next to
-    "Naresuan University" instead of after the whole section.
-    """
     for line in extra["lines"]:
         lx0, ly0, lx1, ly1 = line["bbox"]
         cy = (ly0 + ly1) / 2
@@ -769,7 +847,6 @@ def _is_bullet_line(text: str) -> bool:
 
 
 def _fix_bullets(block: dict[str, Any], bulleted: bool) -> None:
-    """Turn OCR'd bullet glyphs back into '•' and join bullet-only lines with their text."""
     merged: list[dict[str, Any]] = []
     pending_bullet = False
     for line in block["lines"]:

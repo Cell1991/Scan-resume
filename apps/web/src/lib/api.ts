@@ -51,7 +51,7 @@ export async function scanResume(
   const res = await fetch(`${API_BASE_URL}/api/scan`, {
     method: "POST",
     body: formData,
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(90_000),
   });
 
   if (!res.ok) {

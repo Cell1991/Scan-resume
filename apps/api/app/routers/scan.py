@@ -91,6 +91,18 @@ def _score_to_grade(score: int) -> str:
     return "F"
 
 
+def _format_ocr_engine_label(engine: str) -> str:
+    if engine == "ppocr_v5":
+        return "PP-OCRv5 Neural (TH+EN)"
+    if engine.startswith("hybrid:"):
+        return f"Hybrid Vision AI ({engine.split(':', 1)[1]})"
+    if engine.startswith("vlm_"):
+        return f"Vision AI ({engine})"
+    if engine == "tesseract":
+        return "Tesseract Fallback"
+    return engine
+
+
 @router.get("/skills", response_model=SkillsCatalogResponse)
 def list_canonical_skills() -> SkillsCatalogResponse:
     """Return canonical Hard and Soft skill names for the frontend criteria setup UI."""
@@ -239,6 +251,13 @@ async def scan_resume(
         ),
     ]
 
+    if parsed.metadata.ocr_engine:
+        engine_label = _format_ocr_engine_label(parsed.metadata.ocr_engine)
+        if parsed.metadata.ocr_confidence is not None:
+            pct = parsed.metadata.ocr_confidence * 100.0
+            engine_label = f"{engine_label} ({pct:.1f}%)"
+        info.append(ScanInfoRow(label="ระบบ OCR", value=engine_label))
+
     tips: list[ScanTip] = [
         ScanTip(
             level=SEVERITY_TO_TIP_LEVEL[issue.severity],
@@ -315,4 +334,7 @@ async def scan_resume(
         softSkills=soft_skills,
         keywordComparison=keyword_comparison,
         critique=critique,
+        extractedText=parsed.raw_text,
+        ocrEngine=parsed.metadata.ocr_engine,
+        ocrConfidence=parsed.metadata.ocr_confidence,
     )

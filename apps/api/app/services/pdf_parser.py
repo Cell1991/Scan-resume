@@ -59,6 +59,8 @@ class _ExtractionArtifacts:
     # 1-based numbers of pages whose text came from OCR instead of the native text layer
     ocr_pages: list[int] = field(default_factory=list)
     ocr_unavailable: bool = False
+    ocr_engine: str | None = None
+    ocr_confidence: float | None = None
 
 
 def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
@@ -116,6 +118,8 @@ def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
         fonts=artifacts.fonts,
         text_source=_text_source(artifacts, has_text=bool(normalized_raw)),
         ocr_page_count=len(artifacts.ocr_pages),
+        ocr_engine=artifacts.ocr_engine,
+        ocr_confidence=artifacts.ocr_confidence,
     )
 
     return ParsedResume(
@@ -264,6 +268,7 @@ def _text_source(artifacts: _ExtractionArtifacts, has_text: bool) -> str:
 def _extract_pdf_name_hint(
     page: fitz.Page,
     ocr_dict: dict | None = None,
+    page_height: float | None = None,
 ) -> str | None:
     """Find the largest-font plausible person name in the upper 38% of page 1,
     joining stacked surname / nickname lines immediately below it.
@@ -276,7 +281,7 @@ def _extract_pdf_name_hint(
         except Exception:
             return None
 
-    max_y = page.rect.height * 0.38
+    max_y = (page_height or page.rect.height) * 0.38
     lines_info: list[tuple[float, float, float, float, float, str]] = []
 
     for block in page_dict.get("blocks", []):
@@ -365,9 +370,13 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
     native_char_total = 0
     ocr_pages: list[int] = []
     ocr_unavailable = False
+    ocr_engines: list[str] = []
+    ocr_confidences: list[float] = []
+    native_broken_encoding = False
 
     for page_index, page in enumerate(doc):
         rect = page.rect
+        eff_width, eff_height = float(rect.width), float(rect.height)
         blocks = page.get_text("blocks")
         text_blocks: list[tuple[float, float, float, float, str]] = []
 
@@ -378,25 +387,42 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
             elif block_type == 1:
                 has_images = True
 
+        native_page_text = "\n".join(b[4] for b in text_blocks)
+        page_broken = _has_broken_encoding(native_page_text)
+        if page_broken:
+            native_broken_encoding = True
+
         native_chars = sum(len(b[4].strip()) for b in text_blocks)
         native_char_total += native_chars
         ocr_dict: dict | None = None
 
-        # Image-only page (scan, photo, or text flattened to vector outlines): try OCR.
-        if (force_ocr or native_chars < min_chars) and not ocr_unavailable:
+        # Image-only page (scan, photo, vector outlines) or broken ToUnicode encoding: run OCR.
+        if (force_ocr or native_chars < min_chars or page_broken) and not ocr_unavailable:
             try:
                 ocr_blocks, ocr_dict = ocr_page(page)
             except OcrUnavailableError:
                 ocr_unavailable = True
             else:
-                if sum(len(b[4].strip()) for b in ocr_blocks) > native_chars:
+                ocr_char_count = sum(len(b[4].strip()) for b in ocr_blocks)
+                if ocr_char_count > native_chars or (page_broken and ocr_char_count > 0):
                     text_blocks = ocr_blocks
                     ocr_pages.append(page_index + 1)
+                    meta = ocr_dict.get("_ocr_meta") if isinstance(ocr_dict, dict) else None
+                    if isinstance(meta, dict):
+                        if meta.get("engine"):
+                            ocr_engines.append(str(meta["engine"]))
+                        if isinstance(meta.get("confidence"), (int, float)):
+                            ocr_confidences.append(float(meta["confidence"]))
+                        eff_sz = meta.get("effective_page_size")
+                        if isinstance(eff_sz, (tuple, list)) and len(eff_sz) == 2 and eff_sz[0] and eff_sz[1]:
+                            eff_width, eff_height = float(eff_sz[0]), float(eff_sz[1])
                 else:
                     ocr_dict = None
 
         if page_index == 0:
-            candidate_name_hint = _extract_pdf_name_hint(page, ocr_dict=ocr_dict)
+            candidate_name_hint = _extract_pdf_name_hint(
+                page, ocr_dict=ocr_dict, page_height=eff_height
+            )
 
         if page.get_images(full=False):
             has_images = True
@@ -414,7 +440,7 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
         except Exception:
             pass
 
-        split_x = _detect_column_split(text_blocks, rect.width, rect.height)
+        split_x = _detect_column_split(text_blocks, eff_width, eff_height)
         if split_x is not None:
             has_multi_column = True
 
@@ -424,11 +450,11 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
         # Separate extreme top/bottom 8% margin zones for header/footer contact audit
         body_blocks = [
             b for b in text_blocks
-            if b[3] > rect.height * 0.08 and b[1] < rect.height * 0.92
+            if b[3] > eff_height * 0.08 and b[1] < eff_height * 0.92
         ]
         hf_blocks = [
             b for b in text_blocks
-            if b[3] <= rect.height * 0.08 or b[1] >= rect.height * 0.92
+            if b[3] <= eff_height * 0.08 or b[1] >= eff_height * 0.92
         ]
         body_pages_text.append(
             _reconstruct_page_reading_order(body_blocks, split_x)
@@ -443,6 +469,12 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
 
     # "Scanned" describes what a real ATS sees: judged on the native text layer, not OCR output.
     is_scanned_pdf = native_char_total / max(page_count, 1) < min_chars
+    ocr_engine = ocr_engines[0] if ocr_engines else None
+    ocr_confidence = (
+        round(sum(ocr_confidences) / len(ocr_confidences), 4)
+        if ocr_confidences
+        else None
+    )
 
     return _ExtractionArtifacts(
         raw_text=raw_text,
@@ -453,11 +485,13 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
         has_multi_column=has_multi_column,
         has_tables=has_tables,
         has_images=has_images,
-        has_broken_encoding=_has_broken_encoding(raw_text),
+        has_broken_encoding=native_broken_encoding or _has_broken_encoding(raw_text),
         is_scanned_pdf=is_scanned_pdf,
         fonts=sorted(font_names),
         ocr_pages=ocr_pages,
         ocr_unavailable=ocr_unavailable,
+        ocr_engine=ocr_engine,
+        ocr_confidence=ocr_confidence,
     )
 
 
