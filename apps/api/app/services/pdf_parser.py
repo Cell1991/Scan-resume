@@ -307,29 +307,68 @@ def _extract_pdf_name_hint(
 
     # Pick largest font size, preferring higher up on the page
     plausible.sort(key=lambda item: (item[0], -item[2]), reverse=True)
-    best_size, best_x0, _, best_x1, best_y1, first_line = plausible[0]
+    best_size, best_x0, best_y0, best_x1, best_y1, first_line = plausible[0]
     best_cx = (best_x0 + best_x1) / 2.0
 
-    # Check up to 2 stacked continuation lines right below (surname / nickname)
-    name_parts = [first_line]
+    def _is_standalone_nickname_line(txt: str) -> bool:
+        stripped = txt.strip()
+        return bool(
+            (stripped.startswith("(") and stripped.endswith(")"))
+            or (stripped.startswith("（") and stripped.endswith("）"))
+            or (stripped.startswith('"') and stripped.endswith('"'))
+            or (stripped.startswith("'") and stripped.endswith("'"))
+        )
+
+    # Check stacked continuation lines immediately above (if surname had larger font) and below (surname / nickname)
+    selected: list[tuple[float, float, float, float, float, str]] = [plausible[0]]
+
+    # Look immediately above first
+    above_candidates = sorted(
+        (item for item in plausible if item[4] <= best_y0 + 6.0 and item is not plausible[0]),
+        key=lambda item: item[4],
+        reverse=True,
+    )
+    cur_y0 = best_y0
+    for item in above_candidates:
+        if len(selected) >= 3:
+            break
+        size, x0, y0, x1, y1, text = item
+        vertical_gap = cur_y0 - y1
+        cx = (x0 + x1) / 2.0
+        aligned = abs(x0 - best_x0) <= 60.0 or abs(cx - best_cx) <= 60.0
+        min_ratio = 0.35 if _is_standalone_nickname_line(text) else 0.68
+        if -6.0 <= vertical_gap <= best_size * 1.8 and size >= best_size * min_ratio and aligned:
+            combined = " ".join([text, *(s[5] for s in selected)])
+            if is_plausible_name(combined):
+                selected.insert(0, item)
+                cur_y0 = y0
+
+    # Look immediately below (also allow smaller parenthesized nickname lines such as '(Cell)' below name)
     cur_y1 = best_y1
-    below_candidates = sorted(
-        (item for item in plausible if item[2] >= cur_y1 - 2.0 and item[5] != first_line),
+    all_below = sorted(
+        (
+            item
+            for item in lines_info
+            if item[2] >= cur_y1 - 6.0 and item not in selected
+            and (is_plausible_name(item[5]) or _is_standalone_nickname_line(item[5]))
+        ),
         key=lambda item: item[2],
     )
-    for size, x0, y0, x1, y1, text in below_candidates:
-        if len(name_parts) >= 3:
+    for item in all_below:
+        if len(selected) >= 3:
             break
+        size, x0, y0, x1, y1, text = item
         vertical_gap = y0 - cur_y1
         cx = (x0 + x1) / 2.0
         aligned = abs(x0 - best_x0) <= 60.0 or abs(cx - best_cx) <= 60.0
-        if 0 <= vertical_gap <= best_size * 1.8 and size >= best_size * 0.68 and aligned:
-            combined = " ".join([*name_parts, text])
+        min_ratio = 0.35 if _is_standalone_nickname_line(text) else 0.68
+        if -6.0 <= vertical_gap <= best_size * 1.9 and size >= best_size * min_ratio and aligned:
+            combined = " ".join([*(s[5] for s in selected), text])
             if is_plausible_name(combined):
-                name_parts.append(text)
+                selected.append(item)
                 cur_y1 = y1
 
-    return " ".join(name_parts)
+    return " ".join(item[5] for item in selected)
 
 
 def _extract_pdf(content: bytes) -> _ExtractionArtifacts:

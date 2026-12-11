@@ -338,3 +338,17 @@ def test_stacked_two_line_name_and_nickname_joined() -> None:
     doc.close()
 
     assert parsed.contact.candidate_name == "THANAPHAT JAIDEE (Chu)"
+
+
+def test_middle_stacked_nickname_reordered_to_end() -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((230, 85), "THANAPHAT", fontsize=24)
+    page.insert_text((230, 108), "(Cell)", fontsize=12)
+    page.insert_text((230, 136), "CHICHU", fontsize=24)
+    page.insert_text((50, 200), "Experience\n- Built React apps.", fontsize=10)
+
+    parsed = parse_resume_bytes(doc.tobytes(), "middle_nick.pdf")
+    doc.close()
+
+    assert parsed.contact.candidate_name == "THANAPHAT CHICHU (Cell)"

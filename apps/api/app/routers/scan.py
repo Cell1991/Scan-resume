@@ -235,6 +235,10 @@ async def scan_resume(
             label="ชื่อผู้สมัคร",
             value=parsed.contact.candidate_name or "ไม่พบในส่วนหัว",
         ),
+        ScanInfoRow(
+            label="อายุ",
+            value=f"{parsed.contact.age} ปี" if parsed.contact.age is not None else "ไม่ระบุ",
+        ),
         ScanInfoRow(label="อีเมล", value=parsed.contact.email or "ไม่พบ"),
         ScanInfoRow(label="เบอร์โทร", value=parsed.contact.phone or "ไม่พบ"),
         ScanInfoRow(

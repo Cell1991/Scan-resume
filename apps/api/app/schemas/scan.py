@@ -14,6 +14,7 @@ class AtsIssue(BaseModel):
 
 class ContactInfo(BaseModel):
     candidate_name: str | None = None
+    age: int | None = None
     email: str | None = None
     phone: str | None = None
     linkedin_url: str | None = None

@@ -2,6 +2,7 @@
 and bullet point extraction for resume analysis.
 """
 
+from datetime import date
 import re
 import unicodedata
 from typing import Literal
@@ -169,6 +170,195 @@ JOB_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NAME_LABEL_RE = re.compile(
+    r"^\s*(?:full\s*name|candidate\s*name|name|ชื่อ\s*[-–—]?\s*(?:นาม)?สกุล|ชื่อจริง(?:และนามสกุล)?)\s*[:\-–—]\s*(.+)$",
+    re.IGNORECASE,
+)
+_NICKNAME_INLINE_LABEL_RE = re.compile(
+    r"^\s*(?:nick\s*name|aka|call\s+me|ชื่อเล่น)\s*[:=\-–—]?\s*",
+    re.IGNORECASE,
+)
+_NICKNAME_FIELD_EN_RE = re.compile(
+    r"(?:^|[\s|•●,;])(?:nick\s*name|call\s+me|aka)\s*[:=\-–—]\s*[\"'“‘(\[]?\s*([A-Za-z\u0e00-\u0e7f][A-Za-z\u0e00-\u0e7f' -]{0,18})",
+    re.IGNORECASE,
+)
+_NICKNAME_FIELD_TH_RE = re.compile(
+    r"(?:^|[\s|•●,;])ชื่อเล่น\s*(?:[:=\-–—]|\s+)\s*[\"'“‘(\[]?\s*([A-Za-z\u0e00-\u0e7f][A-Za-z\u0e00-\u0e7f' -]{0,18})",
+)
+_INLINE_PAREN_NICK_RE = re.compile(r"[\(\[（]\s*([^\)\]）]{1,32}?)\s*[\)\]）]")
+_INLINE_QUOTE_NICK_RE = re.compile(
+    r"(?:^|\s)[\"'“‘]\s*([A-Za-z\u0e00-\u0e7f][A-Za-z\u0e00-\u0e7f' -]{0,18}?)\s*[\"'”’](?=\s|$)"
+)
+_EN_HONORIFIC_RE = re.compile(r"^(?:mr|mrs|ms|miss)\.?\s+", re.IGNORECASE)
+_TH_HONORIFIC_STRICT_RE = re.compile(r"^(?:นางสาว|น\.ส\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.ต\.)\s*")
+_TH_HONORIFIC_SPACED_RE = re.compile(r"^(?:นาย|นาง)\s+")
+_TH_HONORIFIC_ATTACHED_RE = re.compile(r"^(?:นาย|นาง)(?=[\u0e01-\u0e4e]{2,}\s+[\u0e01-\u0e4e]{2,})")
+_NICKNAME_STOP_TRAIL_RE = re.compile(
+    r"\s+(?:age|dob|birth|gender|sex|email|tel|phone|mobile|address|nationality|status|อายุ|วันเกิด|เพศ|อีเมล|เบอร์|โทร|ที่อยู่|สัญชาติ|สถานภาพ)\b.*$",
+    re.IGNORECASE,
+)
+_NON_NICKNAME_WORDS = frozenset({
+    "native", "fluent", "intermediate", "basic", "beginner", "advanced", "proficient",
+    "remote", "hybrid", "onsite", "on-site", "full-time", "part-time", "freelance",
+    "thai", "english", "bangkok", "thailand", "gpa", "gpax", "honors", "honours",
+    "present", "current", "now", "cv", "resume", "male", "female", "single",
+    "mr", "ms", "mrs", "miss", "dr", "new", "fresh", "graduate",
+    "เกียรตินิยม", "ปัจจุบัน", "ชาย", "หญิง", "โสด", "ไทย", "อังกฤษ",
+    "กรุงเทพ", "กรุงเทพฯ", "ประเทศไทย", "ดีมาก", "ดี", "พอใช้", "พื้นฐาน",
+})
+_USERNAME_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# --- Age & Date of Birth extraction (EN + TH, CE + BE) ---
+_MIN_RESUME_AGE = 15
+_MAX_RESUME_AGE = 85
+
+_EXPLICIT_AGE_EN_RE = re.compile(
+    r"(?:^|[\s|•●,;(\[])age\s*(?:[:=\-–—]|\s+)\s*(\d{2})\b(?:\s*(?:years?\s*old|yrs?\s*old|years?|yrs?)\b)?",
+    re.IGNORECASE,
+)
+_EXPLICIT_AGE_TH_RE = re.compile(
+    r"(?:^|[\s|•●,;(\[])อายุ\s*(?:[:=\-–—]|\s*)\s*(\d{2})(?:\s*(?:ปี|ขวบ))?(?!\d)"
+)
+_INLINE_YEARS_OLD_RE = re.compile(r"(?<!\d)(\d{2})\s*[-\s]?(?:years?|yrs?)[-\s]+old\b", re.IGNORECASE)
+_DOB_LABEL_RE = re.compile(
+    r"(?:date\s+of\s+birth|d\.?\s*o\.?\s*b\.?|birth\s*date|birth\s*day|born(?:\s+on)?|birth\s+year|"
+    r"วัน\s*/?\s*เดือน\s*/?\s*ปี\s*เกิด|วันเดือนปีเกิด|วันเกิด|เกิดวันที่|เกิดเมื่อ|เกิดปี|เกิด\s*พ\.?\s*ศ\.?)"
+    r"\s*[:=\-–—]?\s*(.+)$",
+    re.IGNORECASE,
+)
+_MONTH_MAP: dict[str, int] = {
+    # English
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+    # Thai full & abbreviated
+    "มกราคม": 1, "ม.ค.": 1, "ม.ค": 1, "มค": 1,
+    "กุมภาพันธ์": 2, "ก.พ.": 2, "ก.พ": 2, "กพ": 2,
+    "มีนาคม": 3, "มี.ค.": 3, "มี.ค": 3, "มีค": 3,
+    "เมษายน": 4, "เม.ย.": 4, "เม.ย": 4, "เมย": 4,
+    "พฤษภาคม": 5, "พ.ค.": 5, "พ.ค": 5, "พค": 5,
+    "มิถุนายน": 6, "มิ.ย.": 6, "มิ.ย": 6, "มิย": 6,
+    "กรกฎาคม": 7, "ก.ค.": 7, "ก.ค": 7, "กค": 7,
+    "สิงหาคม": 8, "ส.ค.": 8, "ส.ค": 8, "สค": 8,
+    "กันยายน": 9, "ก.ย.": 9, "ก.ย": 9, "กย": 9,
+    "ตุลาคม": 10, "ต.ค.": 10, "ต.ค": 10, "ตค": 10,
+    "พฤศจิกายน": 11, "พ.ย.": 11, "พ.ย": 11, "พย": 11,
+    "ธันวาคม": 12, "ธ.ค.": 12, "ธ.ค": 12, "ธค": 12,
+}
+_MONTH_PATTERN = "|".join(sorted((re.escape(k) for k in _MONTH_MAP), key=len, reverse=True))
+_DATE_ISO_RE = re.compile(r"\b((?:19|20|24|25)\d{2})[/.-](\d{1,2})[/.-](\d{1,2})\b")
+_DATE_DMY_RE = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-]((?:19|20|24|25)\d{2})\b")
+_DATE_D_MON_Y_RE = re.compile(
+    rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\s+({_MONTH_PATTERN})\.?,?\s+(?:พ\.?\s*ศ\.?\s*)?((?:19|20|24|25)\d{{2}})\b",
+    re.IGNORECASE,
+)
+_DATE_MON_D_Y_RE = re.compile(
+    rf"\b({_MONTH_PATTERN})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+((?:19|20|24|25)\d{{2}})\b",
+    re.IGNORECASE,
+)
+_BIRTH_YEAR_ONLY_RE = re.compile(r"(?:พ\.?\s*ศ\.?\s*|ค\.?\s*ศ\.?\s*)?((?:19|20|24|25)\d{2})\b")
+
+
+def _normalize_birth_year(year: int) -> int:
+    # Convert Thai Buddhist Era (พ.ศ., e.g. 2545 -> 2002)
+    return year - 543 if year >= 2400 else year
+
+
+def _age_from_dob(year: int, month: int | None, day: int | None, today: date) -> int | None:
+    ce_year = _normalize_birth_year(year)
+    if not (1900 <= ce_year <= today.year):
+        return None
+    if month is not None and day is not None:
+        try:
+            dob = date(ce_year, month, day)
+        except ValueError:
+            return None
+        age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    else:
+        age = today.year - ce_year
+    return age if _MIN_RESUME_AGE <= age <= _MAX_RESUME_AGE else None
+
+
+def _parse_dob_fragment(fragment: str, today: date) -> int | None:
+    # Trim anything after another delimiter / unrelated field
+    chunk = re.split(r"[|•●;]", fragment, maxsplit=1)[0].strip()
+    if not chunk:
+        return None
+
+    m = _DATE_D_MON_Y_RE.search(chunk)
+    if m:
+        day, mon_str, year = int(m.group(1)), m.group(2).lower(), int(m.group(3))
+        month = _MONTH_MAP.get(mon_str) or _MONTH_MAP.get(mon_str.rstrip("."))
+        if month:
+            return _age_from_dob(year, month, day, today)
+
+    m = _DATE_MON_D_Y_RE.search(chunk)
+    if m:
+        mon_str, day, year = m.group(1).lower(), int(m.group(2)), int(m.group(3))
+        month = _MONTH_MAP.get(mon_str) or _MONTH_MAP.get(mon_str.rstrip("."))
+        if month:
+            return _age_from_dob(year, month, day, today)
+
+    m = _DATE_ISO_RE.search(chunk)
+    if m:
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        return _age_from_dob(year, month, day, today)
+
+    m = _DATE_DMY_RE.search(chunk)
+    if m:
+        first, second, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        # Prefer DD/MM/YYYY (standard in Thailand), fall back to MM/DD/YYYY if second > 12
+        if 1 <= second <= 12:
+            return _age_from_dob(year, second, first, today)
+        if 1 <= first <= 12:
+            return _age_from_dob(year, first, second, today)
+
+    m = _BIRTH_YEAR_ONLY_RE.search(chunk)
+    if m:
+        return _age_from_dob(int(m.group(1)), None, None, today)
+
+    return None
+
+
+def extract_age(text: str, today: date | None = None) -> int | None:
+    """Extract candidate age directly ('Age: 23', 'อายุ 23 ปี') or calculate from Date of Birth (CE/BE)."""
+    ref_today = today or date.today()
+    lines = text.split("\n")
+
+    # 1. Explicit Age declarations ('Age: 23', 'อายุ 23 ปี', '23 years old')
+    for raw_line in lines[:80]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        for pattern in (_EXPLICIT_AGE_TH_RE, _EXPLICIT_AGE_EN_RE, _INLINE_YEARS_OLD_RE):
+            m = pattern.search(line)
+            if m:
+                val = int(m.group(1))
+                if _MIN_RESUME_AGE <= val <= _MAX_RESUME_AGE:
+                    return val
+
+    # 2. Calculate from explicit Date of Birth / วันเกิด / วันเดือนปีเกิด (supports ค.ศ. & พ.ศ.)
+    for raw_line in lines[:80]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = _DOB_LABEL_RE.search(line)
+        if m:
+            age = _parse_dob_fragment(m.group(1), ref_today)
+            if age is not None:
+                return age
+
+    return None
+
 
 def _email_name_tokens(email: str | None) -> set[str]:
     """Extract meaningful alphabetic tokens (>=3 chars) from an email's local part."""
@@ -182,7 +372,7 @@ def _name_matches_email(candidate: str, email_tokens: set[str]) -> bool:
     if not email_tokens:
         return False
     cand_tokens = {
-        tok for tok in re.split(r"[\s._+\-]+", candidate.lower()) if len(tok) >= 3
+        tok for tok in re.split(r"[\s._+\-()\"'“”‘’\[\]]+", candidate.lower()) if len(tok) >= 3
     }
     return any(
         ct in et or et in ct
@@ -191,10 +381,193 @@ def _name_matches_email(candidate: str, email_tokens: set[str]) -> bool:
     )
 
 
+def _looks_like_username(candidate: str) -> bool:
+    """Reject single-token social/GitHub handles like 'Cell1991', 'celleb', 'panupong_dev'."""
+    cleaned = candidate.strip()
+    if not cleaned or " " in cleaned:
+        return False
+    if any(ch.isdigit() for ch in cleaned) or "_" in cleaned:
+        return True
+    # A single all-lowercase ASCII handle (e.g. 'celleb') is almost never a full candidate name
+    if _USERNAME_TOKEN_RE.match(cleaned) and cleaned.islower():
+        return True
+    return False
+
+
+def _clean_nickname_candidate(raw: str) -> str:
+    cleaned = raw.strip(" \t\r\n()[]{}（）\"'“”‘’:;,.|/-–—")
+    cleaned = _NICKNAME_INLINE_LABEL_RE.sub("", cleaned)
+    cleaned = _NICKNAME_STOP_TRAIL_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t()[]{}（）\"'“”‘’:;,.|/-–—")
+    return cleaned
+
+
+def is_plausible_nickname(nickname: str, full_name: str = "") -> bool:
+    """Return True when `nickname` looks like a real Thai/English nickname rather than metadata."""
+    cleaned = _clean_nickname_candidate(nickname)
+    if not cleaned or len(cleaned) > 20:
+        return False
+    if any(ch.isdigit() for ch in cleaned):
+        return False
+    if not re.fullmatch(r"[A-Za-z\u0e00-\u0e7f][A-Za-z\u0e00-\u0e7f' -]{0,19}", cleaned):
+        return False
+    words = cleaned.split()
+    if not (1 <= len(words) <= 2):
+        return False
+    low = cleaned.lower()
+    if low in _NON_NICKNAME_WORDS or any(w.lower() in _NON_NICKNAME_WORDS for w in words):
+        return False
+    if DEGREE_OR_ORG_RE.search(cleaned) or JOB_TITLE_RE.search(cleaned):
+        return False
+    if _match_heading(cleaned) is not None:
+        return False
+    if full_name:
+        name_words = {w.lower() for w in re.split(r"[\s()\"'“”‘’\[\],]+", full_name) if w}
+        if low in name_words:
+            return False
+    return True
+
+
+def _strip_honorifics(name: str) -> str:
+    cleaned = _EN_HONORIFIC_RE.sub("", name.strip())
+    cleaned = _TH_HONORIFIC_STRICT_RE.sub("", cleaned)
+    cleaned = _TH_HONORIFIC_SPACED_RE.sub("", cleaned)
+    # Strip attached นาย/นาง only when it isn't a real word like นายก...
+    if _TH_HONORIFIC_ATTACHED_RE.match(cleaned) and not cleaned.startswith(("นายก", "นางฟ้า")):
+        cleaned = _TH_HONORIFIC_ATTACHED_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def extract_nickname_from_text(text: str, full_name: str = "") -> str | None:
+    """Find an explicit nickname field (e.g. 'Nickname: Cell', 'ชื่อเล่น: น้ำฝน') in resume text."""
+    for raw_line in text.split("\n")[:60]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        for pattern in (_NICKNAME_FIELD_TH_RE, _NICKNAME_FIELD_EN_RE):
+            m = pattern.search(line)
+            if not m:
+                continue
+            # Cut off at trailing delimiters or next inline label
+            raw_val = re.split(r"[|•●,;\)\]\"'”’]", m.group(1), maxsplit=1)[0]
+            cand = _clean_nickname_candidate(raw_val)
+            # If Thai label captured extra words ("เซลล์ อายุ 22"), keep first word if needed
+            if not is_plausible_nickname(cand, full_name) and " " in cand:
+                cand = cand.split()[0]
+            if is_plausible_nickname(cand, full_name):
+                return cand
+    return None
+
+
+def _extract_labeled_name_from_text(text: str) -> str | None:
+    """Extract candidate name from explicit labels such as 'Name: ...' or 'ชื่อ-นามสกุล: ...'."""
+    for raw_line in text.split("\n")[:40]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = _NAME_LABEL_RE.match(line)
+        if not m:
+            continue
+        candidate = re.split(r"\s*[|•●]\s*", m.group(1).strip())[0].strip()
+        if is_plausible_name(candidate):
+            return candidate
+    return None
+
+
+def format_candidate_name(raw_name: str, resume_text: str = "") -> str:
+    """Normalize a candidate name into `FirstName LastName` or `FirstName LastName (Nickname)`.
+
+    Handles:
+    - Middle/front/end parenthesized or bracketed nicknames:
+      'THANAPHAT (Cell) CHICHU' -> 'THANAPHAT CHICHU (Cell)'
+      '(Cell) THANAPHAT CHICHU' -> 'THANAPHAT CHICHU (Cell)'
+    - Quoted nicknames:
+      'Somchai "Pop" Jaidee' -> 'Somchai Jaidee (Pop)'
+    - Slash-separated trailing nickname:
+      'Somchai Jaidee / Pop' -> 'Somchai Jaidee (Pop)'
+    - Honorific prefixes ('Mr.', 'Ms.', 'นาย', 'นางสาว', 'น.ส.') and field labels ('Name:', 'ชื่อ-นามสกุล:')
+    - Comma-reversed names ('CHICHU, THANAPHAT' -> 'THANAPHAT CHICHU')
+    - Explicit 'Nickname:' / 'ชื่อเล่น:' fields elsewhere in the resume body
+    """
+    text = raw_name.replace("（", "(").replace("）", ")")
+    text = re.sub(r"\s+", " ", text).strip(" :|•●-")
+
+    label_match = _NAME_LABEL_RE.match(text)
+    if label_match:
+        text = label_match.group(1).strip()
+
+    nickname: str | None = None
+
+    # 1. Extract parenthesized or bracketed segment(s) from anywhere in the name
+    paren_matches = list(_INLINE_PAREN_NICK_RE.finditer(text))
+    if paren_matches:
+        base_without_parens = _INLINE_PAREN_NICK_RE.sub(" ", text)
+        base_without_parens = re.sub(r"\s+", " ", base_without_parens).strip(" :|•●,-")
+        for m in paren_matches:
+            cand = _clean_nickname_candidate(m.group(1))
+            if nickname is None and is_plausible_nickname(cand, base_without_parens):
+                nickname = cand
+        if base_without_parens:
+            text = base_without_parens
+
+    # 2. Extract quoted nickname ('Somchai "Pop" Jaidee')
+    if nickname is None:
+        qm = _INLINE_QUOTE_NICK_RE.search(text)
+        if qm:
+            base_without_q = (text[: qm.start()] + " " + text[qm.end() :]).strip()
+            base_without_q = re.sub(r"\s+", " ", base_without_q).strip(" :|•●,-")
+            cand = _clean_nickname_candidate(qm.group(1))
+            if base_without_q and is_plausible_nickname(cand, base_without_q):
+                nickname = cand
+                text = base_without_q
+
+    # 3. Trailing slash nickname ('Somchai Jaidee / Pop')
+    if nickname is None and "/" in text:
+        left, right = (part.strip() for part in text.rsplit("/", 1))
+        if len(left.split()) >= 2 and len(right.split()) == 1:
+            cand = _clean_nickname_candidate(right)
+            if is_plausible_nickname(cand, left):
+                nickname = cand
+                text = left
+
+    # 4. Strip honorific prefixes (Mr., Ms., นาย, นางสาว, น.ส.)
+    text = _strip_honorifics(text)
+
+    # 5. Flip comma-reversed 'LastName, FirstName' -> 'FirstName LastName'
+    if "," in text:
+        parts = [p.strip() for p in text.split(",") if p.strip()]
+        if len(parts) == 2 and 1 <= len(parts[0].split()) <= 2 and 1 <= len(parts[1].split()) <= 2:
+            text = f"{parts[1]} {parts[0]}"
+
+    base_name = re.sub(r"\s+", " ", text).strip(" :|•●,-")
+
+    # 6. If still no nickname, scan resume text for explicit 'Nickname:' / 'ชื่อเล่น:' fields
+    if nickname is None and resume_text:
+        nickname = extract_nickname_from_text(resume_text, full_name=base_name)
+
+    if nickname and base_name and is_plausible_nickname(nickname, base_name):
+        return f"{base_name} ({nickname})"
+    return base_name
+
+
+_NON_NAME_FIELD_LABEL_RE = re.compile(
+    r"^\s*(?:nick\s*name|aka|call\s+me|age|dob|date\s+of\s+birth|birth(?:day|date)?|gender|sex|"
+    r"nationality|religion|marital|status|address|location|city|country|phone|tel|mobile|email|"
+    r"website|portfolio|linkedin|github|line(?:\s*id)?|languages?|salary|expected\s+salary|"
+    r"ชื่อเล่น|อายุ|วันเกิด|เพศ|สัญชาติ|ศาสนา|สถานภาพ|ที่อยู่|เบอร์(?:โทร)?|โทร(?:ศัพท์)?|อีเมล|ภาษา|เงินเดือน)\s*[:=\-–—]",
+    re.IGNORECASE,
+)
+
+
 def is_plausible_name(candidate: str) -> bool:
     """Check whether a string looks like a person's name rather than a heading, job title, degree, or URL."""
     cleaned = re.sub(r"\s+", " ", candidate).strip(" :|•●-")
-    if not cleaned or len(cleaned) < 2 or len(cleaned) > 60:
+    if _NON_NAME_FIELD_LABEL_RE.match(cleaned):
+        return False
+    label_match = _NAME_LABEL_RE.match(cleaned)
+    if label_match:
+        cleaned = label_match.group(1).strip()
+    if not cleaned or len(cleaned) < 2 or len(cleaned) > 65:
         return False
     if cleaned.rstrip(":").lower() in NON_NAME_LINES:
         return False
@@ -207,7 +580,7 @@ def is_plausible_name(candidate: str) -> bool:
         or "github.com" in cleaned.lower()
     ):
         return False
-    if sum(1 for ch in cleaned if ch.isdigit()) >= 4:
+    if sum(1 for ch in cleaned if ch.isdigit()) >= 3:
         return False
     if DEGREE_OR_ORG_RE.search(cleaned):
         return False
@@ -217,27 +590,54 @@ def is_plausible_name(candidate: str) -> bool:
     return 1 <= len(words) <= 6
 
 
+def _is_multi_word_name(candidate: str) -> bool:
+    base = format_candidate_name(candidate)
+    # Remove trailing (Nickname) before counting FirstName + LastName words
+    base_no_nick = _INLINE_PAREN_NICK_RE.sub("", base).strip()
+    return len(base_no_nick.split()) >= 2
+
+
 def extract_candidate_name(
     text: str,
     name_hint: str | None = None,
     email: str | None = None,
 ) -> str | None:
-    """Extract candidate name using PDF font hint + job-title exclusion + email cross-check."""
+    """Extract and normalize candidate name as `FirstName LastName` or `FirstName LastName (Nickname)`."""
     email_tokens = _email_name_tokens(email)
+    valid_hint = (
+        name_hint
+        if name_hint and is_plausible_name(name_hint) and not _looks_like_username(name_hint)
+        else None
+    )
 
-    # Layer 2: Check top lines for an explicit match with the email local-part first
+    # Layer 1+2: If largest-font header hint is a full name AND matches email (or no better email match exists)
+    if valid_hint and _is_multi_word_name(valid_hint) and _name_matches_email(valid_hint, email_tokens):
+        return format_candidate_name(valid_hint, resume_text=text)
+
+    # Layer 2: Check top lines for an explicit multi-word name matching the email local-part
     if email_tokens:
         for raw_line in text.split("\n")[:25]:
             candidate = re.split(r"\s*[|•●]\s*", raw_line.strip())[0].strip()
-            if is_plausible_name(candidate) and _name_matches_email(candidate, email_tokens):
-                return candidate
+            if (
+                is_plausible_name(candidate)
+                and not _looks_like_username(candidate)
+                and _is_multi_word_name(candidate)
+                and _name_matches_email(candidate, email_tokens)
+            ):
+                return format_candidate_name(candidate, resume_text=text)
 
-    # Layer 1: Prefer largest-font plausible header hint from PDF page 1
-    if name_hint and is_plausible_name(name_hint):
-        return re.sub(r"\s+", " ", name_hint).strip(" :|•●-")
+    # Layer 1: Prefer largest-font plausible header hint from PDF/OCR page 1
+    if valid_hint:
+        return format_candidate_name(valid_hint, resume_text=text)
 
-    # Fallback: top header lines before any standard section heading
-    for raw_line in text.split("\n")[:10]:
+    # Layer 2b: Explicit labeled full name ('Name: ...', 'ชื่อ-นามสกุล: ...')
+    labeled = _extract_labeled_name_from_text(text)
+    if labeled:
+        return format_candidate_name(labeled, resume_text=text)
+
+    # Fallback: top header lines before any standard section heading (prefer multi-word full names)
+    single_word_fallback: str | None = None
+    for raw_line in text.split("\n")[:12]:
         line = raw_line.strip()
         if not line:
             continue
@@ -246,16 +646,23 @@ def extract_candidate_name(
         if _match_heading(line) is not None:
             break
         candidate = re.split(r"\s*[|•●]\s*", line)[0].strip()
-        if is_plausible_name(candidate):
-            return candidate
+        if is_plausible_name(candidate) and not _looks_like_username(candidate):
+            if _is_multi_word_name(candidate):
+                return format_candidate_name(candidate, resume_text=text)
+            if single_word_fallback is None:
+                single_word_fallback = candidate
+
+    if single_word_fallback:
+        return format_candidate_name(single_word_fallback, resume_text=text)
     return None
 
 
 def extract_contact_info(text: str, name_hint: str | None = None) -> ContactInfo:
-    """Extract candidate name, email, phone, LinkedIn, GitHub, and portfolio URLs."""
+    """Extract candidate name, age, email, phone, LinkedIn, GitHub, and portfolio URLs."""
     email_match = EMAIL_RE.search(text)
     email = email_match.group(0) if email_match else None
     candidate_name = extract_candidate_name(text, name_hint=name_hint, email=email)
+    age = extract_age(text)
 
     phone: str | None = None
     for match in PHONE_CANDIDATE_RE.finditer(text):
@@ -284,6 +691,7 @@ def extract_contact_info(text: str, name_hint: str | None = None) -> ContactInfo
 
     return ContactInfo(
         candidate_name=candidate_name,
+        age=age,
         email=email,
         phone=phone,
         linkedin_url=linkedin_url,

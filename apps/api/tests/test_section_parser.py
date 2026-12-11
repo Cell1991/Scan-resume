@@ -1,8 +1,12 @@
+from datetime import date
+
 from app.services.section_parser import (
     detect_language,
     estimate_word_count,
+    extract_age,
     extract_bullets,
     extract_contact_info,
+    format_candidate_name,
     normalize_text,
     segment_sections,
 )
@@ -82,3 +86,67 @@ def test_bilingual_thai_and_english_section_segmentation() -> None:
 
     assert detect_language(raw) in ("th", "mixed")
     assert estimate_word_count(raw) > 40
+
+
+def test_format_candidate_name_normalizes_nicknames_titles_and_order() -> None:
+    assert format_candidate_name("THANAPHAT (Cell) CHICHU") == "THANAPHAT CHICHU (Cell)"
+    assert format_candidate_name("(Cell) THANAPHAT CHICHU") == "THANAPHAT CHICHU (Cell)"
+    assert format_candidate_name('Mr. Somchai "Pop" Jaidee') == "Somchai Jaidee (Pop)"
+    assert format_candidate_name("นายธนภัทร (เซลล์) ชิชู") == "ธนภัทร ชิชู (เซลล์)"
+    assert (
+        format_candidate_name("ชื่อ-นามสกุล: น.ส. พิมพ์ชนก รัตนกุล (ชื่อเล่น: มิ้นท์)")
+        == "พิมพ์ชนก รัตนกุล (มิ้นท์)"
+    )
+    assert format_candidate_name("CHICHU, THANAPHAT") == "THANAPHAT CHICHU"
+    assert format_candidate_name("Somchai Jaidee / Pop") == "Somchai Jaidee (Pop)"
+    assert format_candidate_name("JANE DOE") == "JANE DOE"
+    # Non-nickname metadata in parens must be stripped, not kept as nickname
+    assert format_candidate_name("Somchai Jaidee (2024)") == "Somchai Jaidee"
+
+
+def test_extract_candidate_name_pulls_nickname_from_body_and_skips_handles() -> None:
+    text_en = """
+    CONTACT INFORMATION
+    +66 61 349 2857
+    celleb1991@gmail.com
+    Cell1991
+    celleb
+    Personal Info
+    Nickname: Cell
+    THANAPHAT CHICHU
+    Frontend Developer
+    Languages: Thai (Native), English (Intermediate)
+    """
+    contact_en = extract_contact_info(text_en, name_hint="THANAPHAT CHICHU")
+    assert contact_en.candidate_name == "THANAPHAT CHICHU (Cell)"
+
+    text_th = """
+    ชื่อ-นามสกุล: นางสาว กนกวรรณ บุญมา
+    ชื่อเล่น : น้ำฝน
+    อีเมล: kanokwan@example.com
+    """
+    contact_th = extract_contact_info(text_th)
+    assert contact_th.candidate_name == "กนกวรรณ บุญมา (น้ำฝน)"
+
+    text_no_nick = """
+    PANUPONG PHAIWAN
+    panupong@example.com
+    Languages: Thai (Native), English (Intermediate)
+    """
+    contact_plain = extract_contact_info(text_no_nick, name_hint="PANUPONG PHAIWAN")
+    assert contact_plain.candidate_name == "PANUPONG PHAIWAN"
+
+
+def test_extract_age_from_explicit_text_and_dob_ce_be() -> None:
+    ref = date(2026, 12, 11)
+    assert extract_age("Age: 23 years old", today=ref) == 23
+    assert extract_age("ข้อมูลส่วนตัว | อายุ 24 ปี", today=ref) == 24
+    assert extract_age("I am a 22-year-old developer", today=ref) == 22
+    # Date of birth in English CE
+    assert extract_age("Date of Birth: 15 May 2002", today=ref) == 24
+    assert extract_age("DOB: 20/12/2002", today=ref) == 23  # birthday not yet reached on Dec 11
+    # Date of birth in Thai BE (พ.ศ. 2545 = 2002)
+    assert extract_age("วันเดือนปีเกิด: 15 พฤษภาคม 2545", today=ref) == 24
+    assert extract_age("วันเกิด: 15/05/2545", today=ref) == 24
+    # Must NOT confuse years of experience or graduation dates with age
+    assert extract_age("Experience: 5 years of experience\nEducation: 2019 - 2023", today=ref) is None
