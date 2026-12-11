@@ -76,10 +76,11 @@ def test_image_resume_is_read_with_ocr():
     assert "081" in (parsed.contact.phone or "")
     assert "FastAPI" in parsed.raw_text
     assert "ประสบการณ์ทำงาน" in parsed.raw_text
-    # A real ATS still can't read an image, so it stays a critical issue.
+    # OCR succeeded: layout is scored fairly without the -80 cliff penalty, with an advisory note.
     scanned = [i for i in parsed.ats_check.issues if i.code == "SCANNED_PDF"]
-    assert scanned and scanned[0].severity == "critical"
+    assert scanned and scanned[0].severity == "info"
     assert "OCR" in scanned[0].message
+    assert parsed.ats_check.ats_readability_score >= 70
     assert not any(i.code == "IMAGES_DETECTED" for i in parsed.ats_check.issues)
 
 
@@ -117,7 +118,7 @@ def test_scan_endpoint_reports_ocr_source():
     info = {row["label"]: row["value"] for row in body["info"]}
     assert info["วิธีอ่านข้อความ"] == "OCR (อ่านจากภาพ)"
     assert info["อีเมล"] == "somchai@example.com"
-    assert body["atsPassed"] is False
+    assert body["score"] >= 70
 
 
 def test_falls_back_cleanly_when_ocr_unavailable(monkeypatch):
@@ -332,6 +333,8 @@ def test_canva_dark_sidebar_with_pills_photo_and_bullets():
     assert parsed.metadata.ocr_engine == "ppocr_v5"
     assert (parsed.metadata.ocr_confidence or 0.0) >= 0.92
     assert parsed.ats_check.has_multi_column is True
+    assert parsed.ats_check.has_images is True
+    assert parsed.ats_check.ats_readability_score >= 70
     assert parsed.contact.candidate_name == "PANUPONG PHAIWAN"
     assert parsed.contact.email == "panupongp66@nu.ac.th"
     assert parsed.contact.phone == "087-819-4290"

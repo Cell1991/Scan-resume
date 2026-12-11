@@ -368,6 +368,21 @@ def _extract_pdf_name_hint(
                 selected.append(item)
                 cur_y1 = y1
 
+    # Check same-row standalone nickname right beside any selected name line (e.g. "THANAPHAT   (Cell)")
+    for item in lines_info:
+        if item in selected or not _is_standalone_nickname_line(item[5]):
+            continue
+        size, x0, y0, x1, y1, text = item
+        if size < max(8.0, best_size * 0.30):
+            continue
+        for _, sx0, sy0, sx1, sy1, _ in selected:
+            y_overlap = min(y1, sy1) - max(y0, sy0)
+            if y_overlap > 0 and x0 >= sx0 and (x0 - sx1) <= 260.0:
+                combined = " ".join([*(s[5] for s in selected), text])
+                if is_plausible_name(combined):
+                    selected.append(item)
+                    break
+
     return " ".join(item[5] for item in selected)
 
 
@@ -386,10 +401,7 @@ def _extract_image(content: bytes) -> _ExtractionArtifacts:
         artifacts = _extract_document(doc, force_ocr=True)
     finally:
         doc.close()
-    # The whole file is one picture: SCANNED_PDF already covers it, so don't double-penalise.
     artifacts.is_scanned_pdf = True
-    artifacts.has_images = False
-    artifacts.has_tables = False
     return artifacts
 
 
@@ -423,7 +435,7 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
             x0, y0, x1, y1, text, _, block_type = b
             if block_type == 0 and isinstance(text, str) and text.strip():
                 text_blocks.append((x0, y0, x1, y1, text))
-            elif block_type == 1:
+            elif block_type == 1 and not force_ocr:
                 has_images = True
 
         native_page_text = "\n".join(b[4] for b in text_blocks)
@@ -455,6 +467,11 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
                         eff_sz = meta.get("effective_page_size")
                         if isinstance(eff_sz, (tuple, list)) and len(eff_sz) == 2 and eff_sz[0] and eff_sz[1]:
                             eff_width, eff_height = float(eff_sz[0]), float(eff_sz[1])
+                        if force_ocr:
+                            # For uploaded image files, judge embedded photos & tables visually
+                            # rather than counting the wrapper page image itself.
+                            has_images = has_images or bool(meta.get("has_embedded_photo"))
+                            has_tables = has_tables or bool(meta.get("has_visual_tables"))
                 else:
                     ocr_dict = None
 
@@ -463,7 +480,7 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
                 page, ocr_dict=ocr_dict, page_height=eff_height
             )
 
-        if page.get_images(full=False):
+        if not force_ocr and page.get_images(full=False):
             has_images = True
 
         for font_entry in page.get_fonts(full=False):
@@ -472,12 +489,13 @@ def _extract_document(doc: fitz.Document, force_ocr: bool = False) -> _Extractio
                 clean_font = str(font_entry[3]).split("+")[-1]
                 font_names.add(clean_font)
 
-        try:
-            tables = page.find_tables()
-            if tables and len(tables.tables) > 0:
-                has_tables = True
-        except Exception:
-            pass
+        if not force_ocr:
+            try:
+                tables = page.find_tables()
+                if tables and len(tables.tables) > 0:
+                    has_tables = True
+            except Exception:
+                pass
 
         split_x = _detect_column_split(text_blocks, eff_width, eff_height)
         if split_x is not None:
@@ -613,31 +631,40 @@ def _build_ats_audit(
     has_content = not artifacts.is_scanned_pdf or ocr_applied
 
     if artifacts.is_scanned_pdf:
-        score -= 80
         if ocr_applied:
-            message = (
-                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (เป็นภาพสแกนหรือรูปภาพ) "
-                "ระบบของเราใช้ OCR อ่านเนื้อหาเพื่อวิเคราะห์ให้แล้ว แต่ ATS ของบริษัทส่วนใหญ่ไม่ทำ OCR "
-                "จึงอาจมองเห็นไฟล์นี้เป็นหน้าว่าง"
-            )
-        elif artifacts.ocr_unavailable:
-            message = (
-                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (คาดว่าเกิดจากการสแกนหรือบันทึกเป็นไฟล์ภาพ) "
-                "และขณะนี้ระบบ OCR ยังไม่พร้อมใช้งาน จึงวิเคราะห์เนื้อหาไม่ได้"
+            # OCR read the image successfully: evaluate the actual layout structure fairly
+            # (comparable to PDF) and surface an advisory note rather than a -80 cliff penalty.
+            issues.append(
+                AtsIssue(
+                    code="SCANNED_PDF",
+                    severity="info",
+                    message=(
+                        "ไฟล์นี้เป็นรูปภาพหรือภาพสแกน ระบบใช้ Neural OCR อ่านเนื้อหาและประเมินโครงสร้างให้ครบถ้วนแล้ว "
+                        "(หมายเหตุ: ATS ของบางบริษัทอาจไม่รองรับไฟล์ภาพโดยตรง)"
+                    ),
+                    recommendation="หากต้องยื่นสมัครผ่านพอร์ทัลรับสมัครงาน แนะนำให้ส่งออกเป็นไฟล์ PDF แบบมีข้อความจาก Word, Google Docs หรือ LaTeX โดยตรงด้วย",
+                )
             )
         else:
-            message = (
-                "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ และ OCR ก็อ่านข้อความไม่ออก "
-                "(ภาพอาจเบลอ เอียง หรือความละเอียดต่ำเกินไป)"
+            score -= 80
+            if artifacts.ocr_unavailable:
+                message = (
+                    "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ (คาดว่าเกิดจากการสแกนหรือบันทึกเป็นไฟล์ภาพ) "
+                    "และขณะนี้ระบบ OCR ยังไม่พร้อมใช้งาน จึงวิเคราะห์เนื้อหาไม่ได้"
+                )
+            else:
+                message = (
+                    "ไฟล์นี้ไม่มีข้อความที่ระบบคอมพิวเตอร์อ่านได้ และ OCR ก็อ่านข้อความไม่ออก "
+                    "(ภาพอาจเบลอ เอียง หรือความละเอียดต่ำเกินไป)"
+                )
+            issues.append(
+                AtsIssue(
+                    code="SCANNED_PDF",
+                    severity="critical",
+                    message=message,
+                    recommendation="แนะนำให้ส่งออกเป็น PDF จาก Word, Google Docs หรือ LaTeX โดยตรง (ทดสอบเบื้องต้นโดยลองลากเมาส์คลุมข้อความในไฟล์ ถ้าคลุมได้แสดงว่าใช้งานได้)",
+                )
             )
-        issues.append(
-            AtsIssue(
-                code="SCANNED_PDF",
-                severity="critical",
-                message=message,
-                recommendation="แนะนำให้ส่งออกเป็น PDF จาก Word, Google Docs หรือ LaTeX โดยตรง (ทดสอบเบื้องต้นโดยลองลากเมาส์คลุมข้อความในไฟล์ ถ้าคลุมได้แสดงว่าใช้งานได้)",
-            )
-        )
     elif ocr_applied:
         pages = ", ".join(str(n) for n in artifacts.ocr_pages)
         score -= 15

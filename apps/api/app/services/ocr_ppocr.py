@@ -86,6 +86,8 @@ class PPOCRPageOutput:
     orientation_deg: int = 0
     skew_deg: float = 0.0
     effective_page_size: tuple[float, float] = (0.0, 0.0)
+    has_embedded_photo: bool = False
+    has_visual_tables: bool = False
 
 
 @dataclass
@@ -453,7 +455,7 @@ class PPOCRv5Engine:
         patch = gray[sy0:sy1, sx0:sx1]
         bg = float(np.median(patch))
         diff = np.abs(patch.astype(np.float32) - bg)
-        mask = (diff > 42.0).astype(np.uint8)
+        mask = (diff > 35.0).astype(np.uint8)
         if int(mask.sum()) < 4:
             return False
 
@@ -479,7 +481,7 @@ class PPOCRv5Engine:
         # Must be compact (much shorter than full letter height) and roughly dot/square/dash shaped
         if bh > h * 0.42 or bw > h * 0.48 or bw < 2 or bh < 2:
             return False
-        if not (0.01 * h * h <= area <= 0.22 * h * h):
+        if not (0.006 * h * h <= area <= 0.22 * h * h):
             return False
         aspect = bw / max(float(bh), 1.0)
         if not (0.45 <= aspect <= 3.0):
@@ -909,6 +911,8 @@ class PPOCRv5Engine:
             )
 
         mean_conf = float(np.mean([it.confidence for it in items]))
+        has_photo = self._detect_embedded_photo(bgr, [it.box for it in items])
+        has_tables = self._detect_visual_tables(gray_final)
         return PPOCRPageOutput(
             text_blocks=text_blocks,
             page_dict={"blocks": dict_blocks},
@@ -917,7 +921,104 @@ class PPOCRv5Engine:
             orientation_deg=orientation_deg,
             skew_deg=round(skew_deg, 2),
             effective_page_size=(eff_page_w, eff_page_h),
+            has_embedded_photo=has_photo,
+            has_visual_tables=has_tables,
         )
+
+    # ------------------------------------------------------------------ visual ATS cues
+
+    @staticmethod
+    def _detect_embedded_photo(bgr: np.ndarray, text_boxes: list[np.ndarray]) -> bool:
+        """Detect an embedded portrait photo (color or B&W) or rich graphic inside a resume image.
+
+        Ignores text boxes, flat solid-color banners/sidebars/pills, and smooth phone-photo shadows.
+        """
+        h, w = bgr.shape[:2]
+        if h < 200 or w < 200:
+            return False
+        scale = min(1.0, 800.0 / max(h, w))
+        sw, sh = max(32, int(round(w * scale))), max(32, int(round(h * scale)))
+        small = cv2.resize(bgr, (sw, sh), interpolation=cv2.INTER_AREA)
+
+        # Mask out detected text regions (with small margin) so dense text never triggers photo detection
+        non_text = np.ones((sh, sw), dtype=np.uint8)
+        for box in text_boxes:
+            pts = (box * scale).astype(np.int32)
+            cv2.fillPoly(non_text, [pts], 0)
+        non_text = cv2.erode(non_text, np.ones((5, 5), np.uint8))
+
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        # Edge density identifies structured visual content (portraits, charts, illustrations)
+        # while ignoring smooth illumination gradients / phone shadows.
+        edges = cv2.Canny(gray, 30, 100)
+        edges &= non_text * 255
+
+        cell = 12
+        gh, gw = sh // cell, sw // cell
+        if gh < 5 or gw < 5:
+            return False
+
+        edge_frac = (edges[: gh * cell, : gw * cell] > 0).reshape(gh, cell, gw, cell).mean(axis=(1, 3))
+        active = (edge_frac > 0.035).astype(np.uint8)
+        num_labels, _, stats, _ = cv2.connectedComponentsWithStats(active, connectivity=8)
+        page_area = float(sh * sw)
+
+        for lbl in range(1, num_labels):
+            gx = int(stats[lbl, cv2.CC_STAT_LEFT])
+            gy = int(stats[lbl, cv2.CC_STAT_TOP])
+            gwb = int(stats[lbl, cv2.CC_STAT_WIDTH])
+            ghb = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+            if gwb < 3 or ghb < 3:
+                continue
+            y0, y1 = gy * cell, (gy + ghb) * cell
+            x0, x1 = gx * cell, (gx + gwb) * cell
+            region_area = float((y1 - y0) * (x1 - x0))
+            if region_area < 0.005 * page_area or region_area > 0.30 * page_area:
+                continue
+            gray_patch = gray[y0:y1, x0:x1]
+            mask_patch = non_text[y0:y1, x0:x1] > 0
+            valid_pixels = gray_patch[mask_patch]
+            if valid_pixels.size < 100:
+                continue
+            # Count distinct 64-level luminance shades (works for BOTH color and B&W portraits;
+            # flat boxes, solid sidebars, and divider lines have only 1-6 shades).
+            shades = int(np.unique(valid_pixels >> 2).size)
+            gray_std = float(valid_pixels.std())
+            if shades >= 14 and gray_std >= 12.0:
+                return True
+        return False
+
+    @staticmethod
+    def _detect_visual_tables(gray: np.ndarray) -> bool:
+        """Detect bordered grid tables (intersecting horizontal + vertical rules) in an image."""
+        h, w = gray.shape[:2]
+        if h < 200 or w < 200:
+            return False
+        scale = min(1.0, 900.0 / max(h, w))
+        sw, sh = max(64, int(round(w * scale))), max(64, int(round(h * scale)))
+        small = cv2.resize(gray, (sw, sh), interpolation=cv2.INTER_AREA)
+
+        bw = cv2.adaptiveThreshold(
+            small, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 15, 10
+        )
+        h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(25, sw // 10), 1))
+        v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(25, sh // 16)))
+
+        h_lines = cv2.morphologyEx(bw, cv2.MORPH_OPEN, h_kernel)
+        v_lines = cv2.morphologyEx(bw, cv2.MORPH_OPEN, v_kernel)
+
+        # Ignore outer 3% page frame borders
+        mx, my = max(4, int(sw * 0.03)), max(4, int(sh * 0.03))
+        h_inner = h_lines[my : sh - my, mx : sw - mx]
+        v_inner = v_lines[my : sh - my, mx : sw - mx]
+
+        joints = cv2.bitwise_and(
+            cv2.dilate(h_inner, np.ones((3, 3), np.uint8)),
+            cv2.dilate(v_inner, np.ones((3, 3), np.uint8)),
+        )
+        num_joints, _, _, _ = cv2.connectedComponentsWithStats(joints, connectivity=8)
+        # A real bordered table (at least 2x2 cells) produces >= 6 grid intersections
+        return (num_joints - 1) >= 6
 
     # ------------------------------------------------------------------ layout reconstruction
 

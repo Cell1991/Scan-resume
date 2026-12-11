@@ -201,6 +201,8 @@ def ocr_page(page: fitz.Page) -> tuple[list[TextBlock], dict[str, Any]]:
             "orientation_deg": out.orientation_deg,
             "skew_deg": out.skew_deg,
             "effective_page_size": out.effective_page_size,
+            "has_embedded_photo": out.has_embedded_photo,
+            "has_visual_tables": out.has_visual_tables,
         }
         ppocr_result = (out.text_blocks, out.page_dict)
 

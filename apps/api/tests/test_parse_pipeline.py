@@ -352,3 +352,17 @@ def test_middle_stacked_nickname_reordered_to_end() -> None:
     doc.close()
 
     assert parsed.contact.candidate_name == "THANAPHAT CHICHU (Cell)"
+
+
+def test_same_row_right_aligned_nickname_captured_in_pdf() -> None:
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((230, 85), "THANAPHAT", fontsize=22)
+    page.insert_text((440, 85), "(Cell)", fontsize=14)
+    page.insert_text((230, 112), "CHICHU", fontsize=22)
+    page.insert_text((50, 200), "Experience\n- Built React apps.", fontsize=10)
+
+    parsed = parse_resume_bytes(doc.tobytes(), "same_row_nick.pdf")
+    doc.close()
+
+    assert parsed.contact.candidate_name == "THANAPHAT CHICHU (Cell)"
