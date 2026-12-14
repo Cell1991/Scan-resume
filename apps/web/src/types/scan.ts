@@ -59,16 +59,26 @@ export interface KeywordComparisonItem {
   status: "matched" | "partial" | "missing";
 }
 
+export interface EducationEntry {
+  level: string | null;
+  university: string | null;
+  faculty: string | null;
+  period: string | null;
+  gpax: string | null;
+}
+
 export interface CandidateProfileSummary {
   experience_months: number;
   experience_label: string;
   seniority_level: string;
   education: string | null;
+  education_level?: string | null;
   /** Absent on scans saved before the university/faculty split. */
   university?: string | null;
   /** Stated faculty, else degree + major. */
   faculty?: string | null;
   gpax: string | null;
+  education_entries?: EducationEntry[];
   languages: string[];
   github_url: string | null;
   linkedin_url: string | null;

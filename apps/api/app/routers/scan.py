@@ -535,11 +535,16 @@ async def reevaluate_scan_report(payload: ReevaluateRequest) -> ScanReport:
         profile = extract_candidate_profile(
             raw_text=raw_text, sections=sections, contact=contact
         )
-    elif not {"university", "faculty"} <= profile.model_fields_set and raw_text:
-        # Reports saved before the university/faculty split: fill them from the resume text
+    elif not {"university", "faculty", "education_level", "education_entries"} <= profile.model_fields_set and raw_text:
+        # Reports saved before education split/level: fill them from the resume text
         fresh = extract_candidate_profile(raw_text=raw_text, sections=sections, contact=contact)
         profile = profile.model_copy(
-            update={"university": fresh.university, "faculty": fresh.faculty}
+            update={
+                "university": profile.university if "university" in profile.model_fields_set else fresh.university,
+                "faculty": profile.faculty if "faculty" in profile.model_fields_set else fresh.faculty,
+                "education_level": profile.education_level if "education_level" in profile.model_fields_set else fresh.education_level,
+                "education_entries": profile.education_entries if "education_entries" in profile.model_fields_set else fresh.education_entries,
+            }
         )
 
     min_exp_val = max(0.0, float(payload.min_experience_years or 0.0))

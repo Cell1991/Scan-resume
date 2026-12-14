@@ -539,7 +539,7 @@ export function CriteriaManager() {
   }
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+    <div className="grid items-start gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
       {/* LEFT: Categorized Real Company Positions List (ALL items browsable, zero 60-cap) */}
       <aside className={`${card} gap-3`}>
         <div className="flex items-center justify-between gap-2">
@@ -744,24 +744,13 @@ export function CriteriaManager() {
                     className={`${inputCls} max-w-md flex-1 font-semibold`}
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  {savedNotice && (
+                {savedNotice && (
+                  <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-ok-bg px-3 py-1 text-xs font-semibold text-ok">
                       <Check className="size-3.5" aria-hidden /> {savedNotice}
                     </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowJdImport((prev) => !prev);
-                      setJdError(null);
-                    }}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3 text-xs font-semibold text-ink-2 transition-colors hover:bg-page"
-                  >
-                    <Sparkles className="size-3.5 text-accent" aria-hidden />
-                    สร้างเกณฑ์จากประกาศงาน
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* Minimum Experience + Category badge */}

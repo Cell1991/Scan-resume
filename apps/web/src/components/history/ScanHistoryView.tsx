@@ -511,7 +511,7 @@ export function ScanHistoryView() {
   }));
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+    <div className="grid items-start gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
       {/* LEFT */}
       <aside className={`${card} gap-3`}>
         <div className="relative">
@@ -558,17 +558,22 @@ export function ScanHistoryView() {
             กำลังโหลด…
           </div>
         ) : items.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-10 text-center">
+          <div className="flex flex-col items-center gap-2.5 px-2 py-8 text-center">
             <div className="text-sm font-semibold text-ink">
               {statusFilter ? "ไม่พบผู้สมัครในสถานะนี้" : "ยังไม่มีรายชื่อที่บันทึกไว้"}
             </div>
             {!statusFilter && (
-              <Link
-                href="/"
-                className="mt-1 inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-dark"
-              >
-                ไปหน้าสแกนเรซูเม่
-              </Link>
+              <>
+                <p className="max-w-[230px] text-xs leading-relaxed text-muted">
+                  สแกนเรซูเม่แล้วกดคัดเลือกผู้สมัคร เพื่อเก็บประวัติไว้ดูย้อนหลังที่นี่
+                </p>
+                <Link
+                  href="/"
+                  className="mt-1 inline-flex h-11 w-full items-center justify-center rounded-xl bg-accent px-5 text-[15px] font-semibold text-white shadow-[0_2px_8px_rgba(35,71,200,0.18)] transition-colors hover:bg-accent-dark"
+                >
+                  ไปหน้าสแกนเรซูเม่
+                </Link>
+              </>
             )}
           </div>
         ) : (

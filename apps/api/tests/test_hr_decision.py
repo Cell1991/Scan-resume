@@ -379,6 +379,10 @@ def test_pdf_hyperlink_uri_and_cefr_language_extraction() -> None:
             "มหาวิทยาลัยเกษตรศาสตร์ กรุงเทพฯ\nวิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์",
             ("มหาวิทยาลัยเกษตรศาสตร์", "วิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์"),
         ),
+        (
+            "B.Sc. Computer Science, Naresuan\nUniversity\nThanaphat Test",
+            ("Naresuan University", "B.Sc. Computer Science"),
+        ),
     ],
 )
 def test_profile_splits_university_and_faculty(education_text: str, expected: tuple[str, str | None]) -> None:
@@ -403,3 +407,28 @@ def test_reevaluate_fills_university_and_faculty_on_reports_saved_before_split()
     assert out["candidateProfile"]["university"] == "Naresuan University"
     assert out["candidateProfile"]["faculty"] == "Bachelor of Computer Science"
     assert out["candidateProfile"]["gpax"] == "3.10"
+
+
+def test_extracts_multiple_education_degrees_bachelor_master_phd() -> None:
+    text = "\n".join([
+        "Dr. Somchai Jaidee",
+        "Education",
+        "Ph.D. in Computer Engineering, Chulalongkorn University (2020 - 2024) GPA 3.92",
+        "M.Eng. Computer Engineering, King Mongkut's University of Technology Thonburi (2018 - 2020) GPA 3.85",
+        "วิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์ มหาวิทยาลัยเกษตรศาสตร์ (2557 - 2561) เกรดเฉลี่ย 3.55",
+    ])
+    sections, _, _ = segment_sections(text)
+    profile = extract_candidate_profile(
+        raw_text=text, sections=sections, contact=extract_contact_info(text)
+    )
+    assert profile.education_level == "ปริญญาเอก"
+    assert len(profile.education_entries) == 3
+    assert [e.level for e in profile.education_entries] == [
+        "ปริญญาเอก",
+        "ปริญญาโท",
+        "ปริญญาตรี",
+    ]
+    assert profile.education_entries[0].university == "Chulalongkorn University"
+    assert profile.education_entries[0].gpax == "3.92"
+    assert profile.education_entries[2].university == "มหาวิทยาลัยเกษตรศาสตร์"
+    assert profile.education_entries[2].gpax == "3.55"

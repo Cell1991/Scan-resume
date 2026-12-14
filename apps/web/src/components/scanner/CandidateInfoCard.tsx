@@ -25,9 +25,9 @@ function streetOf(addr: FormAddress): string | null {
 const card =
   "flex flex-col rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]";
 
-// Label/value pairs: one pair per row, two pairs per row from md up
+// Balanced 50/50 split down the middle; left labels fit "เงินเดือนที่คาดหวัง" (118px)
 const gridCls =
-  "grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm md:grid-cols-[96px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-5";
+  "grid grid-cols-[118px_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm md:grid-cols-[118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3";
 
 type EduColumn = { label: string; value: string };
 
@@ -55,39 +55,88 @@ function splitLegacyEducation(summary: string | null): [string | null, string | 
 const EDU_YEAR_RANGE_RE =
   /\s*(?:\||·|,|-)?\s*\(?\s*((?:19|20|25)\d{2}(?:\s*[-–—]\s*(?:(?:19|20|25)\d{2}|ปัจจุบัน|present|current))?)\s*\)?\s*/gi;
 
-function extractYearRanges(text: string | null | undefined): string[] {
-  if (!text) return [];
-  const years: string[] = [];
-  for (const match of text.matchAll(EDU_YEAR_RANGE_RE)) {
-    const normalized = (match[1] ?? "").replace(/\s+/g, " ").trim();
-    if (normalized && !years.includes(normalized)) years.push(normalized);
-  }
-  return years;
+// Parenthetical acronyms/notes or year ranges trailing a university name
+const UNI_PAREN_RE = /\s*\([^)]*\)\s*/g;
+
+function cleanUniversityName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(GRADE_TEXT_RE, " ")
+    .replace(EDU_YEAR_RANGE_RE, " ")
+    .replace(UNI_PAREN_RE, " ")
+    .replace(/\s*[|·,–—-]+\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || null;
 }
 
-function moveYearRangeToUniversity(
-  university: string | null,
-  faculty: string | null,
-  fallbackSummary?: string | null
-): [string | null, string | null] {
-  const facultyYears = extractYearRanges(faculty);
-  const cleanedFaculty = faculty
-    ? faculty
-        .replace(EDU_YEAR_RANGE_RE, " ")
-        .replace(/\s*[|·]\s*$/g, "")
-        .replace(/\s{2,}/g, " ")
-        .trim() || null
-    : null;
+function cleanFacultyText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(GRADE_TEXT_RE, " ")
+    .replace(EDU_YEAR_RANGE_RE, " ")
+    .replace(/\s*[|·]+\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || null;
+}
 
-  const years = facultyYears.length > 0 ? facultyYears : extractYearRanges(fallbackSummary);
-  if (years.length === 0 || !university) {
-    return [university, cleanedFaculty];
+function splitFacultyAndMajor(raw: string | null | undefined): {
+  faculty: string;
+  major: string;
+} {
+  const cleaned = cleanFacultyText(raw);
+  if (!cleaned) return { faculty: "ไม่ระบุ", major: "ไม่ระบุ" };
+
+  // 1. Thai explicit "สาขาวิชา..." / "สาขา..."
+  const thBranch = /^(.*?)\s*(?:สาขาวิชา|สาขา)\s*[:\-–—]?\s*(.+)$/i.exec(cleaned);
+  if (thBranch) {
+    const fac = thBranch[1].replace(/[,\s|·\-–—]+$/, "").trim();
+    const maj = thBranch[2].trim();
+    return {
+      faculty: fac || "ไม่ระบุ",
+      major: maj || "ไม่ระบุ",
+    };
   }
-  const yearLabel = years.join(", ");
-  const nextUniversity = university.includes(yearLabel)
-    ? university
-    : `${university} (${yearLabel})`;
-  return [nextUniversity, cleanedFaculty];
+
+  // 2. English degree + "in <Major>" or "Major in <Major>"
+  const enIn = /^(.*?)\s+(?:major\s+in|in)\s+([A-Za-z].+)$/i.exec(cleaned);
+  if (enIn && enIn[1].trim().length >= 2) {
+    return {
+      faculty: enIn[1].replace(/[,\s|·]+$/, "").trim() || "ไม่ระบุ",
+      major: enIn[2].trim() || "ไม่ระบุ",
+    };
+  }
+
+  // 3. Comma / pipe / dot separator ("Faculty of Engineering, Computer Engineering")
+  const sepParts = cleaned
+    .split(/\s*(?:,|·|\|)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (sepParts.length >= 2) {
+    return {
+      faculty: sepParts[0] || "ไม่ระบุ",
+      major: sepParts.slice(1).join(" · ") || "ไม่ระบุ",
+    };
+  }
+
+  // 4. Abbreviated degree prefix ("B.Sc. Computer Science", "วศ.บ. วิศวกรรมคอมพิวเตอร์")
+  const degPrefix =
+    /^((?:B\.?\s*Sc\.?|B\.?\s*Eng\.?|B\.?\s*B\.?\s*A\.?|B\.?\s*A\.?|M\.?\s*Sc\.?|M\.?\s*Eng\.?|M\.?\s*B\.?\s*A\.?|Ph\.?\s*D\.?|วศ\.?\s*บ\.?|วท\.?\s*บ\.?|บธ\.?\s*บ\.?|ศศ\.?\s*บ\.?))\s+(.+)$/i.exec(
+      cleaned
+    );
+  if (degPrefix) {
+    return {
+      faculty: degPrefix[1].trim(),
+      major: degPrefix[2].trim(),
+    };
+  }
+
+  // 5. Single value fallback: if it clearly names a faculty/degree, keep in faculty; otherwise put in major
+  if (/^(?:คณะ|faculty|school|college)/i.test(cleaned) || /บัณฑิต|มหาบัณฑิต|ดุษฎีบัณฑิต/i.test(cleaned)) {
+    return { faculty: cleaned, major: "ไม่ระบุ" };
+  }
+  return { faculty: "ไม่ระบุ", major: cleaned };
 }
 
 /** University | faculty | grade. */
@@ -96,16 +145,71 @@ export function educationColumns(profile: CandidateProfileSummary): EduColumn[] 
   const [rawUniversity, rawFaculty] = legacy
     ? splitLegacyEducation(profile.education)
     : [profile.university ?? null, profile.faculty ?? null];
-  const [university, faculty] = moveYearRangeToUniversity(
-    rawUniversity,
-    rawFaculty,
-    profile.education
-  );
+  const university = cleanUniversityName(rawUniversity);
+  const { faculty } = splitFacultyAndMajor(rawFaculty);
   return [
     { label: "มหาวิทยาลัย", value: university || "ไม่ระบุ" },
-    { label: "คณะ", value: faculty || "ไม่ระบุ" },
+    { label: "คณะ/หลักสูตร", value: faculty },
     { label: "เกรด", value: profile.gpax || "ไม่ระบุ" },
   ];
+}
+
+export interface EducationRowItem {
+  level: string;
+  university: string;
+  faculty: string;
+  major: string;
+  gpax: string;
+}
+
+function detectClientEduLevel(text: string | null | undefined): string | null {
+  if (!text) return null;
+  if (/\b(?:ph\.?\s*d\.?|d\.?\s*eng\.?|doctorate|doctor\s+of)\b|ปรัชญาดุษฎีบัณฑิต|ดุษฎีบัณฑิต|ปริญญาเอก|ป\.?\s*เอก/i.test(text)) {
+    return "ปริญญาเอก";
+  }
+  if (/\b(?:m\.?\s*sc\.?|m\.?\s*eng\.?|m\.?\s*b\.?\s*a\.?|m\.?\s*a\.?|master(?:'?s)?(?:\s+(?:of|in|degree))?)\b|มหาบัณฑิต|ปริญญาโท|ป\.?\s*โท/i.test(text)) {
+    return "ปริญญาโท";
+  }
+  if (/\b(?:b\.?\s*sc\.?|b\.?\s*eng\.?|b\.?\s*b\.?\s*a\.?|b\.?\s*a\.?|b\.?\s*com\.?|bachelor(?:'?s)?(?:\s+(?:of|in|degree))?)\b|วศ\.?\s*บ\.?|วท\.?\s*บ\.?|บธ\.?\s*บ\.?|ศศ\.?\s*บ\.?|ปริญญาตรี|ป\.?\s*ตรี|บัณฑิต/i.test(text)) {
+    return "ปริญญาตรี";
+  }
+  if (/ปวส\.?|อนุปริญญา|\b(?:associate\s+degree|higher\s+vocational|diploma)\b/i.test(text)) {
+    return "ปวส. / อนุปริญญา";
+  }
+  if (/ปวช\.?|มัธยมศึกษา|ม\.?\s*6|\bhigh\s+school\b/i.test(text)) {
+    return "มัธยมศึกษา / ปวช.";
+  }
+  return null;
+}
+
+export function educationRows(profile: CandidateProfileSummary): EducationRowItem[] {
+  const entries = profile.education_entries ?? [];
+  if (entries.length > 0) {
+    return entries.map((e) => {
+      const uni = cleanUniversityName(e.university ?? null);
+      const { faculty, major } = splitFacultyAndMajor(e.faculty ?? null);
+      const lvl = e.level || detectClientEduLevel(e.faculty) || "ไม่ระบุ";
+      return {
+        level: lvl,
+        university: uni || "ไม่ระบุ",
+        faculty,
+        major,
+        gpax: e.gpax || "ไม่ระบุ",
+      };
+    });
+  }
+  const legacy = profile.university === undefined && profile.faculty === undefined;
+  const [rawUniversity, rawFaculty] = legacy
+    ? splitLegacyEducation(profile.education)
+    : [profile.university ?? null, profile.faculty ?? null];
+  const uni = cleanUniversityName(rawUniversity) || "ไม่ระบุ";
+  const { faculty, major } = splitFacultyAndMajor(rawFaculty);
+  const lvl =
+    profile.education_level ||
+    detectClientEduLevel(rawFaculty) ||
+    detectClientEduLevel(profile.education) ||
+    "ไม่ระบุ";
+  return [{ level: lvl, university: uni, faculty, major, gpax: profile.gpax || "ไม่ระบุ" }];
 }
 
 const PLACEHOLDERS = new Set(["ไม่พบ", "ไม่ระบุ", "ไม่พบในส่วนหัว", "—", ""]);
@@ -162,19 +266,17 @@ export function mergeRows(
   pushOld("อีเมล");
   pushOld("เบอร์โทรศัพท์");
   pushNew("Line ID", form?.line_id);
-  // House no. / soi / road only; subdistrict…postal code have their own rows below.
+  // Interleave application fields (left column) with address parts (right column)
   pushNew("ที่อยู่", addr ? streetOf(addr) : null);
-  // Address parts only make sense once an address was found
-  if (addr) {
-    pushNew("แขวง/ตำบล", addr.subdistrict);
-    pushNew("เขต/อำเภอ", addr.district);
-    pushNew("จังหวัด", addr.province);
-    pushNew("รหัสไปรษณีย์", addr.postal_code);
-  }
   pushNew("ตำแหน่งที่สนใจ", form?.desired_position);
-  pushNew("เงินเดือน", form?.expected_salary);
+  if (addr) pushNew("แขวง/ตำบล", addr.subdistrict);
+  pushNew("เงินเดือนที่คาดหวัง", form?.expected_salary);
+  if (addr) pushNew("เขต/อำเภอ", addr.district);
   pushNew("เริ่มงานได้", form?.available_start);
-  // Remaining original rows (document length, language, ...) keep their original order
+  if (addr) pushNew("จังหวัด", addr.province);
+  pushOld("ภาษาที่ใช้");
+  if (addr) pushNew("รหัสไปรษณีย์", addr.postal_code);
+  // Remaining original rows (document length, ...) keep their original order
   for (const r of info) pushOld(r.label);
   return out;
 }
@@ -272,25 +374,59 @@ export function CandidateInfoCard({
 
       {(form || profile) && (
         <div className="mt-2 flex flex-col gap-5 border-t border-line-soft pt-4">
-          {profile && (
-            <section className="flex min-w-0 flex-col gap-3">
-              <h3 className="text-[15px] font-semibold text-ink">ประวัติการศึกษา</h3>
-              <div className="grid grid-cols-1 gap-y-2.5 text-sm sm:grid-cols-[minmax(0,38fr)_minmax(0,50fr)_68px] sm:gap-x-6">
-                {educationColumns(profile).map((c) => (
-                  <div key={c.label} className="min-w-0">
-                    <div className="text-muted">{c.label}</div>
+          {profile && (() => {
+            const eduRows = educationRows(profile);
+            return (
+              <section className="flex min-w-0 flex-col gap-3">
+                <h3 className="text-[15px] font-semibold text-ink">ประวัติการศึกษา</h3>
+                <div className="flex flex-col divide-y divide-line-soft/70">
+                  {eduRows.map((row, idx) => (
                     <div
-                      className={`mt-0.5 whitespace-pre-line break-words leading-[1.6] font-medium text-ink ${
-                        c.label === "เกรด" ? "tabular-nums" : ""
-                      }`}
+                      key={idx}
+                      className={`grid grid-cols-1 gap-x-3 gap-y-2 text-sm md:grid-cols-[118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3 ${
+                        idx === 0 ? "pb-2.5" : "py-2.5"
+                      } last:pb-0`}
                     >
-                      {c.value}
+                      <div className="min-w-0">
+                        {idx === 0 && <div className="mb-0.5 text-muted">ระดับ</div>}
+                        <div className="font-medium text-ink">{row.level}</div>
+                      </div>
+
+                      <div className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] sm:gap-x-8">
+                        <div className="min-w-0">
+                          {idx === 0 && <div className="mb-0.5 text-muted">มหาวิทยาลัย</div>}
+                          <div className="whitespace-pre-line break-words leading-[1.6] font-medium text-ink">
+                            {row.university}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          {idx === 0 && <div className="mb-0.5 text-muted">คณะ/หลักสูตร</div>}
+                          <div className="whitespace-pre-line break-words leading-[1.6] font-medium text-ink">
+                            {row.faculty}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 sm:grid-cols-[185px_auto] md:col-span-2">
+                        <div className="min-w-0">
+                          {idx === 0 && <div className="mb-0.5 text-muted">สาขาวิชา</div>}
+                          <div className="whitespace-pre-line break-words leading-[1.6] font-medium text-ink">
+                            {row.major}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          {idx === 0 && <div className="mb-0.5 text-muted">เกรด</div>}
+                          <div className="font-medium tabular-nums text-ink">
+                            {row.gpax}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           {form && (
             <section

@@ -430,6 +430,8 @@ def extract_application_form(
     raw_text: str,
     sections: dict[str, str],
 ) -> ApplicationFormData:
+    # Normalize decomposed Thai Sara Am (nikhahit + sara aa) from PDF text layers
+    raw_text = raw_text.replace("\u0e4d\u0e32", "\u0e33")
     fields = _collect_labeled_fields(_personal_lines(raw_text, sections))
 
     # Some resumes put military status under "สถานภาพ"
@@ -447,6 +449,14 @@ def extract_application_form(
         value = fields.get(key)
         return fn(value) if value else None
 
+    if address_text:
+        address_text = re.sub(r"^(?:ที่|ที\S)\s*อยู่\s*[:：]\s*", "", address_text).strip()
+    salary_val = fields.get("expected_salary")
+    if salary_val:
+        salary_val = re.sub(
+            r"^(?:ที่|ที\S)\s*(?:คาดหวัง|ต้องการ)\s*[:：]\s*", "", salary_val
+        ).strip()
+
     return ApplicationFormData(
         date_of_birth=extract_date_of_birth(raw_text),
         gender=norm("gender", _normalize_gender),
@@ -457,7 +467,7 @@ def extract_application_form(
         line_id=line_id,
         address=parse_address(address_text) if address_text else None,
         desired_position=fields.get("desired_position"),
-        expected_salary=fields.get("expected_salary"),
+        expected_salary=salary_val,
         available_start=fields.get("available_start"),
         work_history=extract_work_history(sections),
     )

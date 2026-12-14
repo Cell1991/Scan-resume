@@ -13,6 +13,7 @@ import re
 from app.schemas.scan import (
     CandidateProfileSummary,
     ContactInfo,
+    EducationEntry,
     HrDecision,
     HrVerdict,
     InterviewQuestion,
@@ -90,9 +91,21 @@ _LANG_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _LANG_TEST_RE = re.compile(
-    r"\b(TOEIC\s*[:\-]?\s*\d{3}|IELTS\s*[:\-]?\s*\d(?:\.\d)?|TOEFL\s*[:\-]?\s*\d{2,3}|JLPT\s*N[1-5]|HSK\s*[1-6]|CU-TEP\s*[:\-]?\s*\d{2,3}|TU-GET\s*[:\-]?\s*\d{2,3}|CEFR\s*[:\-]?\s*[ABC][12])\b",
+    r"\b(TOEIC\s*[:\-]?\s*\d{3}|IELTS\s*[:\-]?\s*\d(?:\.\d)?|TOEFL\s*[:\-]?\s*\d{2,3}|JLPT\s*N[1-5]|HSK\s*[1-6]|TOPIK\s*(?:I{1,2}|[1-6])|CU-TEP\s*[:\-]?\s*\d{2,3}|TU-GET\s*[:\-]?\s*\d{2,3}|CEFR\s*[:\-]?\s*[ABC][12])\b",
     re.IGNORECASE,
 )
+
+def _test_score_language(score_txt: str) -> str | None:
+    up = score_txt.upper()
+    if up.startswith(("TOEIC", "IELTS", "TOEFL", "CU-TEP", "TU-GET", "CEFR")):
+        return "อังกฤษ"
+    if up.startswith("JLPT"):
+        return "ญี่ปุ่น"
+    if up.startswith("HSK"):
+        return "จีน"
+    if up.startswith("TOPIK"):
+        return "เกาหลี"
+    return None
 
 _LANG_DISPLAY: dict[str, str] = {
     "thai": "ไทย",
@@ -356,6 +369,9 @@ def _extract_university_and_faculty(
     (degree + major) is used since it is what the candidate studied.
     """
     edu_text = sections.get("education", "") or raw_text
+    # Rejoin wrapped university names across line breaks (e.g. "Naresuan\nUniversity")
+    edu_text = re.sub(r"[ \t]*\r?\n[ \t]*(?=(?:University|Institute)\b)", " ", edu_text)
+    edu_text = re.sub(r"\b(University|Institute)\s+of[ \t]*\r?\n[ \t]*", r"\1 of ", edu_text)
     university: str | None = None
     faculty: str | None = None
     degree: str | None = None
@@ -398,6 +414,151 @@ def _extract_university_and_faculty(
     return university, faculty or degree
 
 
+_EDU_LEVEL_RANK: dict[str, int] = {
+    "ปริญญาเอก": 5,
+    "ปริญญาโท": 4,
+    "ปริญญาตรี": 3,
+    "ปวส. / อนุปริญญา": 2,
+    "มัธยมศึกษา / ปวช.": 1,
+}
+
+_EDU_LEVEL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "ปริญญาเอก",
+        re.compile(
+            r"\b(?:ph\.?\s*d\.?|d\.?\s*eng\.?|doctorate|doctor\s+of)\b|"
+            r"ปรัชญาดุษฎีบัณฑิต|ดุษฎีบัณฑิต|ปริญญาเอก|ป\.?\s*เอก",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "ปริญญาโท",
+        re.compile(
+            r"\b(?:m\.?\s*sc\.?|m\.?\s*eng\.?|m\.?\s*b\.?\s*a\.?|m\.?\s*a\.?|master(?:'?s)?(?:\s+(?:of|in|degree))?)\b|"
+            r"มหาบัณฑิต|ปริญญาโท|ป\.?\s*โท",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "ปริญญาตรี",
+        re.compile(
+            r"\b(?:b\.?\s*sc\.?|b\.?\s*eng\.?|b\.?\s*b\.?\s*a\.?|b\.?\s*a\.?|b\.?\s*com\.?|bachelor(?:'?s)?(?:\s+(?:of|in|degree))?)\b|"
+            r"วศ\.?\s*บ\.?|วท\.?\s*บ\.?|บธ\.?\s*บ\.?|ศศ\.?\s*บ\.?|ปริญญาตรี|ป\.?\s*ตรี|"
+            r"(?<!มหา)(?<!ดุษฎี)บัณฑิต(?!วิทยาลัย)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "ปวส. / อนุปริญญา",
+        re.compile(
+            r"ปวส\.?|อนุปริญญา|\b(?:associate\s+degree|higher\s+vocational|diploma)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "มัธยมศึกษา / ปวช.",
+        re.compile(
+            r"ปวช\.?|มัธยมศึกษา|ม\.?\s*6|\bhigh\s+school\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_EDU_PERIOD_RE = re.compile(
+    r"(?<!\d)((?:19|20|25)\d{2}(?:\s*[-–—]\s*(?:(?:19|20|25)\d{2}|ปัจจุบัน|present|current))?)(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def detect_education_level(text: str | None) -> str | None:
+    """Detect degree level (ปริญญาเอก / ปริญญาโท / ปริญญาตรี / ปวส. / มัธยมศึกษา)."""
+    if not text:
+        return None
+    for label, pat in _EDU_LEVEL_RULES:
+        if pat.search(text):
+            return label
+    return None
+
+
+def _extract_education_entries(
+    raw_text: str, sections: dict[str, str]
+) -> tuple[list[EducationEntry], str | None]:
+    """Extract structured education entries (supporting Bachelor + Master + PhD)."""
+    edu_text = sections.get("education", "")
+    if not edu_text.strip():
+        # Fall back to single entry from overall text
+        uni, fac = _extract_university_and_faculty(raw_text, sections)
+        _, gpax = _extract_education_summary(raw_text, sections)
+        lvl = detect_education_level(fac or raw_text)
+        if not (lvl or uni or fac):
+            return [], lvl
+        return [EducationEntry(level=lvl, university=uni, faculty=fac, gpax=gpax)], lvl
+
+    normalized = re.sub(r"[ \t]*\r?\n[ \t]*(?=(?:University|Institute)\b)", " ", edu_text)
+    normalized = re.sub(r"\b(University|Institute)\s+of[ \t]*\r?\n[ \t]*", r"\1 of ", normalized)
+    raw_lines = [ln.strip(" •●-*|") for ln in normalized.splitlines() if ln.strip(" •●-*|")]
+
+    groups: list[list[str]] = []
+    current: list[str] = []
+    cur_has_level = False
+    cur_has_uni = False
+
+    for ln in raw_lines:
+        ln_level = detect_education_level(ln)
+        ln_uni = bool(_UNI_LINE_RE.search(ln))
+        starts_new = False
+        if current:
+            if ln_level and cur_has_level:
+                starts_new = True
+            elif ln_uni and cur_has_uni and not ln_level:
+                starts_new = True
+        if starts_new:
+            groups.append(current)
+            current = []
+            cur_has_level = False
+            cur_has_uni = False
+        current.append(ln)
+        if ln_level:
+            cur_has_level = True
+        if ln_uni:
+            cur_has_uni = True
+
+    if current:
+        groups.append(current)
+
+    entries: list[EducationEntry] = []
+    for grp in groups:
+        chunk = "\n".join(grp)
+        lvl = detect_education_level(chunk)
+        uni, fac = _extract_university_and_faculty(chunk, {"education": chunk})
+        gpax_m = _GPAX_RE.search(chunk)
+        gpax = gpax_m.group(1) if gpax_m else None
+        per_m = _EDU_PERIOD_RE.search(chunk)
+        period = re.sub(r"\s+", " ", per_m.group(1)).strip() if per_m else None
+        if not (lvl or uni or fac):
+            continue
+        entries.append(
+            EducationEntry(
+                level=lvl,
+                university=uni,
+                faculty=fac,
+                period=period,
+                gpax=gpax,
+            )
+        )
+
+    best_level: str | None = None
+    best_rank = 0
+    for e in entries:
+        rank = _EDU_LEVEL_RANK.get(e.level or "", 0)
+        if rank > best_rank:
+            best_rank = rank
+            best_level = e.level
+    if best_level is None:
+        best_level = detect_education_level(edu_text or raw_text)
+    return entries, best_level
+
+
 def _extract_languages(raw_text: str, sections: dict[str, str]) -> list[str]:
     lang_text = sections.get("languages", "")
     sources = [lang_text] if lang_text else []
@@ -436,7 +597,23 @@ def _extract_languages(raw_text: str, sections: dict[str, str]) -> list[str]:
         score_txt = re.sub(r"\s+", " ", m.group(1).upper()).strip()
         if any(score_txt in existing.upper() for existing in found):
             continue
-        if score_txt not in found:
+        owner_lang = _test_score_language(score_txt)
+        if owner_lang:
+            attached = False
+            for idx, existing in enumerate(found):
+                if existing == owner_lang:
+                    found[idx] = f"{owner_lang} ({score_txt})"
+                    attached = True
+                    break
+                if existing.startswith(f"{owner_lang} (") and existing.endswith(")"):
+                    found[idx] = f"{existing[:-1]}, {score_txt})"
+                    attached = True
+                    break
+            if attached:
+                continue
+            found.append(f"{owner_lang} ({score_txt})")
+            seen_keys.add(owner_lang.lower())
+        elif score_txt not in found:
             found.append(score_txt)
 
     return found[:5]
@@ -452,6 +629,7 @@ def extract_candidate_profile(
     exp_months, exp_label, seniority, _ = _extract_experience_summary(raw_text, sections, today=today)
     education, gpax = _extract_education_summary(raw_text, sections)
     university, faculty = _extract_university_and_faculty(raw_text, sections)
+    education_entries, education_level = _extract_education_entries(raw_text, sections)
     languages = _extract_languages(raw_text, sections)
 
     return CandidateProfileSummary(
@@ -459,9 +637,11 @@ def extract_candidate_profile(
         experience_label=exp_label,
         seniority_level=seniority,
         education=education,
+        education_level=education_level,
         university=university,
         faculty=faculty,
         gpax=gpax,
+        education_entries=education_entries,
         languages=languages,
         github_url=_normalize_url(contact.github_url),
         linkedin_url=_normalize_url(contact.linkedin_url),

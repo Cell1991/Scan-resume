@@ -18,10 +18,7 @@ const anuphan = Anuphan({
 });
 
 export const metadata: Metadata = {
-  title: {
-    default: "คัดกรองเรซูเม่",
-    template: "%s · คัดกรองเรซูเม่",
-  },
+  title: "iScan",
   description:
     "อัปโหลดเรซูเม่ทีละใบหรือหลายไฟล์พร้อมกัน เพื่อประเมินความเหมาะสม เทียบทักษะ และเตรียมคำถามสัมภาษณ์",
 };
