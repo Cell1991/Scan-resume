@@ -206,6 +206,7 @@ class WorkHistoryEntry(BaseModel):
 
 
 class ApplicationFormData(BaseModel):
+    photo: str | None = None  # JPEG data URL of the candidate's portrait
     """Fields an HR officer copies into a job application form.
 
     Only values written in the resume are returned; nothing is inferred. Sensitive personal

@@ -60,6 +60,7 @@ from app.services.job_score_client import (
 )
 from app.services.llm_client import generate_deterministic_critique
 from app.services.pdf_parser import parse_resume_bytes
+from app.services.photo_extractor import extract_candidate_photo
 from app.services.section_parser import extract_bullets, extract_contact_info, segment_sections
 
 router = APIRouter()
@@ -627,6 +628,15 @@ async def reevaluate_scan_report(payload: ReevaluateRequest) -> ScanReport:
     )
 
 
+async def _attach_photo(report: ScanReport, content: bytes, file_type: str) -> None:
+    """Put the candidate's portrait (if the file embeds one) on the application form."""
+    if report.applicationForm is None:
+        return
+    report.applicationForm.photo = await run_in_threadpool(
+        extract_candidate_photo, content, file_type
+    )
+
+
 @router.post("/scan", response_model=ScanReport)
 async def scan_resume(
     file: UploadFile = File(...),
@@ -651,7 +661,7 @@ async def scan_resume(
     parsed = await run_in_threadpool(
         parse_resume_bytes, content=validated.content, filename=validated.filename
     )
-    return _evaluate_parsed_resume(
+    report = _evaluate_parsed_resume(
         parsed,
         job_title=job_title,
         job_description=job_description,
@@ -661,6 +671,8 @@ async def scan_resume(
         nice_to_have_skills=_parse_skill_list_field(nice_to_have_skills),
         min_experience_years=max(0.0, float(min_experience_years or 0.0)),
     )
+    await _attach_photo(report, validated.content, validated.file_type)
+    return report
 
 
 @router.post("/scan/batch", response_model=BatchScanResponse)
@@ -752,6 +764,7 @@ async def batch_scan_resumes(
                 nice_to_have_skills=item_nice,
                 min_experience_years=item_min_exp,
             )
+            await _attach_photo(report, validated.content, validated.file_type)
             decision = report.hrDecision
             profile = report.candidateProfile
             must_m = len(decision.must_have_matched) if decision else 0

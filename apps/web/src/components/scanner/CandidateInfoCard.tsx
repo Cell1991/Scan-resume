@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, UserRound } from "lucide-react";
 import type {
   ApplicationFormData,
   CandidateProfileSummary,
@@ -304,6 +304,23 @@ function toText(
   return lines.join("\n");
 }
 
+/** 3x4 photo frame: the photo pulled from the resume, or a default silhouette until then. */
+function CandidatePhoto({ src }: { src?: string | null }) {
+  return (
+    <div className="mx-auto flex aspect-[3/4] w-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line-soft bg-black/[0.03] sm:mx-0">
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element -- data URL from the scan
+        <img src={src} alt="รูปผู้สมัคร" className="size-full object-cover" />
+      ) : (
+        <div className="flex flex-col items-center gap-1 text-muted" title="ยังไม่มีรูปจากเรซูเม่">
+          <UserRound className="size-12" strokeWidth={1.25} aria-hidden />
+          <span className="text-[11px]">ไม่มีรูป</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Candidate info card: the original rows merged with job-application form fields. */
 export function CandidateInfoCard({
   info,
@@ -350,7 +367,9 @@ export function CandidateInfoCard({
         </button>
       </div>
 
-      <dl className={gridCls}>
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+        <CandidatePhoto src={form?.photo} />
+        <dl className={`${gridCls} min-w-0 flex-1`}>
         {rows.map((row) => (
           <div key={row.label} className="contents">
             <dt className="text-muted">{row.label}</dt>
@@ -370,7 +389,8 @@ export function CandidateInfoCard({
             </dd>
           </div>
         ))}
-      </dl>
+        </dl>
+      </div>
 
       {(form || profile) && (
         <div className="mt-2 flex flex-col gap-5 border-t border-line-soft pt-4">

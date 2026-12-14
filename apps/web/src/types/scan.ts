@@ -133,6 +133,8 @@ export interface WorkHistoryEntry {
 
 /** Values stated in the resume, for copying into a job application form. Never used for scoring. */
 export interface ApplicationFormData {
+  /** Candidate photo as a data URL, once OCR can extract it from the resume. */
+  photo?: string | null;
   date_of_birth: string | null;
   gender: string | null;
   nationality: string | null;
