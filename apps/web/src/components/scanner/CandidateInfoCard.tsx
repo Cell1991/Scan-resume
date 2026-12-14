@@ -5,8 +5,22 @@ import { Check, Copy } from "lucide-react";
 import type {
   ApplicationFormData,
   CandidateProfileSummary,
+  FormAddress,
   ScanInfoRow,
 } from "@/types/scan";
+
+// Where the subdistrict/district/province part of a Thai address begins
+const TH_ADMIN_START =
+  /(?:^|\s)(?:แขวง|ตำบล|ต\.|เขต|อำเภอ|อ\.|จังหวัด|จ\.|กรุงเทพ|กทม)/;
+
+/** House no. / soi / road. Reports saved before `street` existed only carry
+ * `full`, so cut it at the first subdistrict/district/province keyword. */
+function streetOf(addr: FormAddress): string | null {
+  if (addr.street !== undefined) return addr.street;
+  const m = TH_ADMIN_START.exec(addr.full);
+  if (!m) return addr.full;
+  return addr.full.slice(0, m.index).replace(/[\s,]+$/, "") || null;
+}
 
 const card =
   "flex flex-col rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]";
@@ -148,7 +162,8 @@ export function mergeRows(
   pushOld("อีเมล");
   pushOld("เบอร์โทรศัพท์");
   pushNew("Line ID", form?.line_id);
-  pushNew("ที่อยู่", addr?.full);
+  // House no. / soi / road only; subdistrict…postal code have their own rows below.
+  pushNew("ที่อยู่", addr ? streetOf(addr) : null);
   // Address parts only make sense once an address was found
   if (addr) {
     pushNew("แขวง/ตำบล", addr.subdistrict);

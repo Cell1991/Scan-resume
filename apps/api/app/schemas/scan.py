@@ -180,6 +180,7 @@ class HrDecision(BaseModel):
 
 class FormAddress(BaseModel):
     full: str
+    street: str | None = None  # house no. / soi / road: full minus the fields below
     subdistrict: str | None = None
     district: str | None = None
     province: str | None = None

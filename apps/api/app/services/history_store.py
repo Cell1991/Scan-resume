@@ -9,6 +9,7 @@ from typing import Iterator
 import uuid
 
 from app.core.config import get_settings
+from app.services.application_form import fill_address_street
 from app.schemas.scan import (
     SaveScanRequest,
     ScanHistoryDetail,
@@ -194,6 +195,7 @@ def get_scan_record(
         return None
 
     report = ScanReport.model_validate(json.loads(row["report_json"]))
+    fill_address_street(report.applicationForm)
     return ScanHistoryDetail(
         id=row["id"],
         candidate_name=row["candidate_name"],

@@ -182,3 +182,17 @@ def test_pdf_nbsp_and_soft_hyphen_text_is_normalized():
 
 def test_empty_sections_return_empty_work_history():
     assert extract_work_history({}) == []
+
+
+def test_parse_address_street_keeps_only_house_soi_road():
+    addr = parse_address(
+        "128/45 ซอยลาดพร้าว 71 ถนนนาคนิวาส แขวงลาดพร้าว เขตลาดพร้าว กรุงเทพมหานคร 10230"
+    )
+    assert addr.street == "128/45 ซอยลาดพร้าว 71 ถนนนาคนิวาส"
+    assert addr.subdistrict == "ลาดพร้าว"
+    assert addr.district == "ลาดพร้าว"
+    assert addr.province == "กรุงเทพมหานคร"
+    assert addr.postal_code == "10230"
+
+    assert parse_address("99/1 Sukhumvit Rd, Khlong Toei, Bangkok 10110").street == "99/1 Sukhumvit Rd"
+    assert parse_address("แขวงลาดยาว เขตจตุจักร กรุงเทพฯ 10900").street is None

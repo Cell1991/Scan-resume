@@ -49,7 +49,7 @@ from app.services.company_catalog import (
     save_cached_uat_recommendations,
     upsert_uat_jobs_snapshot,
 )
-from app.services.application_form import extract_application_form
+from app.services.application_form import extract_application_form, fill_address_street
 from app.services.hr_analyzer import build_hr_decision, extract_candidate_profile
 from app.services.job_score_client import (
     JobScoreSecurityError,
@@ -597,6 +597,7 @@ async def reevaluate_scan_report(payload: ReevaluateRequest) -> ScanReport:
         ScanMetric(label="การเล่าผลงาน", value=bullet_audit.score),
     ]
 
+    fill_address_street(prev.applicationForm)
     return ScanReport(
         score=clamped_score,
         grade=_score_to_grade(clamped_score),  # type: ignore[arg-type]

@@ -188,20 +188,35 @@ def parse_address(full: str) -> FormAddress:
             address.province = "กรุงเทพมหานคร"
         if address.province and address.province.startswith("กรุงเทพ"):
             address.province = "กรุงเทพมหานคร"
+        # House no./soi/road: the address minus the parts that have their own fields
+        street = full
+        for rx in (_TH_SUBDISTRICT_RE, _TH_DISTRICT_RE, _TH_PROVINCE_RE, _BANGKOK_RE, _POSTAL_RE):
+            street = rx.sub(" ", street)
+        address.street = _tidy_street(street.replace("ประเทศไทย", " "))
         return address
 
     # English: '..., Khlong Toei, Bangkok 10110' -> district = part before province
     parts = [p.strip() for p in re.split(r",", _POSTAL_RE.sub("", full)) if p.strip()]
     parts = [p for p in parts if p.lower() != "thailand"]
+    used = 0
     if parts:
         province = _EN_ADMIN_WORD_RE.sub("", parts[-1]).strip(" .")
         if province and not re.search(r"\d", province):
             address.province = province
+            used = 1
             if len(parts) >= 3:
                 district = _EN_ADMIN_WORD_RE.sub("", parts[-2]).strip(" .")
                 if district and not re.search(r"\d", district):
                     address.district = district
+                    used = 2
+    address.street = _tidy_street(", ".join(parts[: len(parts) - used]))
     return address
+
+
+def _tidy_street(text: str) -> str | None:
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s*,\s*(?:,\s*)+", ", ", text)
+    return text.strip(" ,.-–—") or None
 
 
 # --- Normalizers for labeled values -----------------------------------------------------------
@@ -446,3 +461,10 @@ def extract_application_form(
         available_start=fields.get("available_start"),
         work_history=extract_work_history(sections),
     )
+
+
+def fill_address_street(form: ApplicationFormData | None) -> None:
+    """Reports saved before FormAddress.street existed: derive it from the full address."""
+    addr = form.address if form else None
+    if addr is not None and "street" not in addr.model_fields_set:
+        addr.street = parse_address(addr.full).street

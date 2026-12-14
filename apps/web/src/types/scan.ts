@@ -105,6 +105,8 @@ export interface HrDecision {
 
 export interface FormAddress {
   full: string;
+  /** House no. / soi / road; absent on scans saved before it existed. */
+  street?: string | null;
   subdistrict: string | null;
   district: string | null;
   province: string | null;
