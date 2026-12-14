@@ -10,6 +10,9 @@ from typing import Literal
 from app.schemas.scan import ContactInfo
 
 ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+UNICODE_SPACE_RE = re.compile(r"[\u00a0\u2000-\u200a\u202f\u205f\u3000]")
+# A soft hyphen next to a digit/space/line edge stands for a visible dash; inside a word it's a hint
+SOFT_HYPHEN_AS_DASH_RE = re.compile(r"(?:(?<=[\d\s])|^)\u00ad|\u00ad(?=[\d\s]|$)", re.MULTILINE)
 EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 PHONE_CANDIDATE_RE = re.compile(
     r"(?<!\d)(?:\(?\+?\d{1,3}\)?[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\d)"
@@ -145,6 +148,9 @@ def normalize_text(text: str) -> str:
     normalized = unicodedata.normalize("NFC", text)
     normalized = ZERO_WIDTH_RE.sub("", normalized)
     normalized = normalized.replace("\r\n", "\n").replace("\r", "\n")
+    # PDF exports (often Thai fonts) emit NBSP/odd spaces for ' ' and a soft hyphen for '-'
+    normalized = UNICODE_SPACE_RE.sub(" ", normalized)
+    normalized = SOFT_HYPHEN_AS_DASH_RE.sub("-", normalized).replace("­", "")
 
     cleaned_lines: list[str] = []
     blank_streak = 0
@@ -288,7 +294,8 @@ def _age_from_dob(year: int, month: int | None, day: int | None, today: date) ->
     return age if _MIN_RESUME_AGE <= age <= _MAX_RESUME_AGE else None
 
 
-def _parse_dob_fragment(fragment: str, today: date) -> int | None:
+def _parse_date_parts(fragment: str) -> tuple[int, int | None, int | None] | None:
+    """Parse the first date in a fragment into (raw_year, month, day); year may be พ.ศ."""
     # Trim anything after another delimiter / unrelated field
     chunk = re.split(r"[|•●;]", fragment, maxsplit=1)[0].strip()
     if not chunk:
@@ -299,33 +306,55 @@ def _parse_dob_fragment(fragment: str, today: date) -> int | None:
         day, mon_str, year = int(m.group(1)), m.group(2).lower(), int(m.group(3))
         month = _MONTH_MAP.get(mon_str) or _MONTH_MAP.get(mon_str.rstrip("."))
         if month:
-            return _age_from_dob(year, month, day, today)
+            return year, month, day
 
     m = _DATE_MON_D_Y_RE.search(chunk)
     if m:
         mon_str, day, year = m.group(1).lower(), int(m.group(2)), int(m.group(3))
         month = _MONTH_MAP.get(mon_str) or _MONTH_MAP.get(mon_str.rstrip("."))
         if month:
-            return _age_from_dob(year, month, day, today)
+            return year, month, day
 
     m = _DATE_ISO_RE.search(chunk)
     if m:
-        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return _age_from_dob(year, month, day, today)
+        return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
     m = _DATE_DMY_RE.search(chunk)
     if m:
         first, second, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
         # Prefer DD/MM/YYYY (standard in Thailand), fall back to MM/DD/YYYY if second > 12
         if 1 <= second <= 12:
-            return _age_from_dob(year, second, first, today)
+            return year, second, first
         if 1 <= first <= 12:
-            return _age_from_dob(year, first, second, today)
+            return year, first, second
 
     m = _BIRTH_YEAR_ONLY_RE.search(chunk)
     if m:
-        return _age_from_dob(int(m.group(1)), None, None, today)
+        return int(m.group(1)), None, None
 
+    return None
+
+
+def _parse_dob_fragment(fragment: str, today: date) -> int | None:
+    parts = _parse_date_parts(fragment)
+    return _age_from_dob(*parts, today) if parts else None
+
+
+def extract_date_of_birth(text: str, today: date | None = None) -> str | None:
+    """Return the labeled date of birth as ISO 'YYYY-MM-DD' (ค.ศ.), or 'YYYY' when only a year is given."""
+    ref_today = today or date.today()
+    for raw_line in text.split("\n")[:80]:
+        m = _DOB_LABEL_RE.search(raw_line.strip())
+        if not m:
+            continue
+        parts = _parse_date_parts(m.group(1))
+        if not parts or _age_from_dob(*parts, ref_today) is None:
+            continue
+        year, month, day = parts
+        ce_year = _normalize_birth_year(year)
+        if month is not None and day is not None:
+            return f"{ce_year:04d}-{month:02d}-{day:02d}"
+        return f"{ce_year:04d}"
     return None
 
 

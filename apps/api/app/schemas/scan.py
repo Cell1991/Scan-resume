@@ -176,6 +176,52 @@ class HrDecision(BaseModel):
     interview_questions: list[InterviewQuestion] = Field(default_factory=list)
 
 
+class FormAddress(BaseModel):
+    full: str
+    subdistrict: str | None = None
+    district: str | None = None
+    province: str | None = None
+    postal_code: str | None = None
+
+
+class WorkHistoryEntry(BaseModel):
+    company: str | None = None
+    position: str | None = None
+    start: str | None = None  # "MM/YYYY" or "YYYY" (ค.ศ.)
+    end: str | None = None  # "MM/YYYY", "YYYY" or "ปัจจุบัน"
+    responsibilities: list[str] = Field(default_factory=list)
+
+
+class ApplicationFormData(BaseModel):
+    """Fields an HR officer copies into a job application form.
+
+    Only values written in the resume are returned; nothing is inferred. Sensitive personal
+    fields (gender, religion, marital/military status) are never used for scoring.
+    """
+
+    first_name: str | None = None
+    last_name: str | None = None
+    nickname: str | None = None
+    date_of_birth: str | None = None  # "YYYY-MM-DD" or "YYYY" (ค.ศ.)
+    age: int | None = None
+    gender: str | None = None
+    nationality: str | None = None
+    religion: str | None = None
+    marital_status: str | None = None
+    military_status: str | None = None
+
+    phone: str | None = None
+    email: str | None = None
+    line_id: str | None = None
+    address: FormAddress | None = None
+
+    desired_position: str | None = None
+    expected_salary: str | None = None
+    available_start: str | None = None
+
+    work_history: list[WorkHistoryEntry] = Field(default_factory=list)
+
+
 class ScanReport(BaseModel):
     """Unified response contract matching apps/web ScanResults.tsx."""
 
@@ -197,6 +243,9 @@ class ScanReport(BaseModel):
     # HR Decision Cockpit fields (optional for backward compatibility with older records)
     candidateProfile: CandidateProfileSummary | None = None
     hrDecision: HrDecision | None = None
+
+    # Structured data for filling job application forms (optional for older records)
+    applicationForm: ApplicationFormData | None = None
 
     # Full extracted document text & OCR diagnostics (optional for backward compatibility)
     extractedText: str | None = None

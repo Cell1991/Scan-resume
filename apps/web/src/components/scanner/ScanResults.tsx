@@ -23,6 +23,7 @@ import type {
   SkillEvidenceItem,
   TipLevel,
 } from "@/types/scan";
+import { CandidateInfoCard } from "./CandidateInfoCard";
 import { ResumePreviewModal } from "./ResumePreviewModal";
 
 const card =
@@ -530,20 +531,8 @@ export function ScanResults({
       {/* TAB 1: PROFILE INFO & SKILLS + ASYNC AI JOB RECOMMENDATIONS */}
       {activeTab === "overview" && (
         <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(280px,0.95fr)_minmax(320px,1.25fr)]">
-            <div className={`${card} gap-3`}>
-              <h3 className="text-[15px] font-semibold text-ink">ข้อมูลผู้สมัคร</h3>
-              <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
-                {cleanInfo.map((row) => (
-                  <div key={row.label} className="contents">
-                    <dt className="text-muted">{row.label}</dt>
-                    <dd className="min-w-0 font-medium text-ink">
-                      {row.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+          <div className="flex flex-col gap-4">
+            <CandidateInfoCard info={cleanInfo} form={report.applicationForm} />
 
             <div className={`${card} gap-4`}>
               <h3 className="text-[15px] font-semibold text-ink">

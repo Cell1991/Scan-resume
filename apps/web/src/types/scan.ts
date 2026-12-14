@@ -99,6 +99,44 @@ export interface HrDecision {
   interview_questions: InterviewQuestion[];
 }
 
+export interface FormAddress {
+  full: string;
+  subdistrict: string | null;
+  district: string | null;
+  province: string | null;
+  postal_code: string | null;
+}
+
+export interface WorkHistoryEntry {
+  company: string | null;
+  position: string | null;
+  start: string | null;
+  end: string | null;
+  responsibilities: string[];
+}
+
+/** Values stated in the resume, for copying into a job application form. Never used for scoring. */
+export interface ApplicationFormData {
+  first_name: string | null;
+  last_name: string | null;
+  nickname: string | null;
+  date_of_birth: string | null;
+  age: number | null;
+  gender: string | null;
+  nationality: string | null;
+  religion: string | null;
+  marital_status: string | null;
+  military_status: string | null;
+  phone: string | null;
+  email: string | null;
+  line_id: string | null;
+  address: FormAddress | null;
+  desired_position: string | null;
+  expected_salary: string | null;
+  available_start: string | null;
+  work_history: WorkHistoryEntry[];
+}
+
 export interface ScanReport {
   score: number;
   atsPassed: boolean;
@@ -114,6 +152,7 @@ export interface ScanReport {
   critique?: CritiqueResult | null;
   candidateProfile?: CandidateProfileSummary | null;
   hrDecision?: HrDecision | null;
+  applicationForm?: ApplicationFormData | null;
   extractedText?: string | null;
   ocrEngine?: string | null;
   ocrConfidence?: number | null;

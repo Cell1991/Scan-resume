@@ -49,6 +49,7 @@ from app.services.company_catalog import (
     save_cached_uat_recommendations,
     upsert_uat_jobs_snapshot,
 )
+from app.services.application_form import extract_application_form
 from app.services.hr_analyzer import build_hr_decision, extract_candidate_profile
 from app.services.job_score_client import (
     JobScoreSecurityError,
@@ -401,6 +402,9 @@ def _evaluate_parsed_resume(
         critique=critique,
         candidateProfile=profile,
         hrDecision=hr_decision,
+        applicationForm=extract_application_form(
+            parsed.raw_text, parsed.sections, parsed.contact
+        ),
         extractedText=parsed.raw_text,
         ocrEngine=parsed.metadata.ocr_engine,
         ocrConfidence=parsed.metadata.ocr_confidence,
@@ -601,6 +605,7 @@ async def reevaluate_scan_report(payload: ReevaluateRequest) -> ScanReport:
         critique=critique,
         candidateProfile=profile,
         hrDecision=hr_decision,
+        applicationForm=prev.applicationForm,
         extractedText=prev.extractedText,
         ocrEngine=prev.ocrEngine,
         ocrConfidence=prev.ocrConfidence,
