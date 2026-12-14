@@ -195,7 +195,15 @@ export function CandidatePrintReport({
 
               {/* 1. EXECUTIVE SUMMARY & SCORE */}
               <section className="print-avoid-break mb-5 rounded-lg border border-[#e3e5ea] bg-[#fafbfc] p-4">
-                <div className="flex items-start justify-between gap-5">
+                <div className="flex items-start justify-between gap-4">
+                  {report.applicationForm?.photo && (
+                    // eslint-disable-next-line @next/next/no-img-element -- data URL from the scan
+                    <img
+                      src={report.applicationForm.photo}
+                      alt="รูปผู้สมัคร"
+                      className="aspect-[3/4] w-[66px] shrink-0 rounded-md border border-[#cfd4de] object-cover"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <h2 className="text-[19px] font-bold tracking-tight text-[#14161c]">
