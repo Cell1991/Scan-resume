@@ -29,6 +29,18 @@ const card =
 const gridCls =
   "grid grid-cols-[118px_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm md:grid-cols-[118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3";
 
+// The info grid sits right of the photo: photo (w-28 = 112px) + gap (sm:gap-10 = 40px).
+const PHOTO_ROW_GAP = "sm:gap-10";
+// Education row: a 140px level column (+12px gap = 152px, the photo offset), then the
+// info grid's own [118 | 1fr | 96 | 1fr] columns. University starts under the
+// "ชื่อ-นามสกุล" label and major under the right-hand labels ("อายุ").
+const eduRowGridCls =
+  "grid grid-cols-1 gap-x-3 gap-y-2 text-sm md:grid-cols-[140px_118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3";
+// Work rows use the education grid: period | title (spans 2, under "ชื่อ-นามสกุล") |
+// second job's period (under "อายุ") | its title (under the right-hand values).
+const workGridCls =
+  "grid grid-cols-[118px_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm sm:grid-cols-[140px_minmax(0,1fr)] md:grid-cols-[140px_118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3";
+
 type EduColumn = { label: string; value: string };
 
 /** University | faculty | grade; scans saved before the split show the old combined text. */
@@ -212,8 +224,6 @@ export function educationRows(profile: CandidateProfileSummary): EducationRowIte
   return [{ level: lvl, university: uni, faculty, major, gpax: profile.gpax || "ไม่ระบุ" }];
 }
 
-const PLACEHOLDERS = new Set(["ไม่พบ", "ไม่ระบุ", "ไม่พบในส่วนหัว", "—", ""]);
-
 /** "1997-03-12" -> "12/03/1997 (พ.ศ. 2540)", "1997" -> "1997 (พ.ศ. 2540)" */
 function formatDob(iso: string | null): string | null {
   if (!iso) return null;
@@ -367,26 +377,13 @@ export function CandidateInfoCard({
         </button>
       </div>
 
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+      <div className={`flex flex-col gap-5 sm:flex-row sm:items-start ${PHOTO_ROW_GAP}`}>
         <CandidatePhoto src={form?.photo} />
         <dl className={`${gridCls} min-w-0 flex-1`}>
         {rows.map((row) => (
           <div key={row.label} className="contents">
             <dt className="text-muted">{row.label}</dt>
-            <dd className="group flex min-w-0 items-start gap-1.5 font-medium text-ink">
-              <span className="min-w-0 break-words">{row.value}</span>
-              {!PLACEHOLDERS.has(row.value) && (
-                <button
-                  type="button"
-                  onClick={() => copy(row.label, row.value)}
-                  aria-label={`คัดลอก${row.label}`}
-                  title="คัดลอก"
-                  className="no-print mt-0.5 shrink-0 cursor-pointer text-muted opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-100"
-                >
-                  {copyIcon(row.label)}
-                </button>
-              )}
-            </dd>
+            <dd className="min-w-0 break-words font-medium text-ink">{row.value}</dd>
           </div>
         ))}
         </dl>
@@ -403,7 +400,7 @@ export function CandidateInfoCard({
                   {eduRows.map((row, idx) => (
                     <div
                       key={idx}
-                      className={`grid grid-cols-1 gap-x-3 gap-y-2 text-sm md:grid-cols-[118px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-3 ${
+                      className={`${eduRowGridCls} ${
                         idx === 0 ? "pb-2.5" : "py-2.5"
                       } last:pb-0`}
                     >
@@ -412,7 +409,7 @@ export function CandidateInfoCard({
                         <div className="font-medium text-ink">{row.level}</div>
                       </div>
 
-                      <div className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] sm:gap-x-8">
+                      <div className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] sm:gap-x-6 md:col-span-2">
                         <div className="min-w-0">
                           {idx === 0 && <div className="mb-0.5 text-muted">มหาวิทยาลัย</div>}
                           <div className="whitespace-pre-line break-words leading-[1.6] font-medium text-ink">
@@ -427,7 +424,7 @@ export function CandidateInfoCard({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 sm:grid-cols-[185px_auto] md:col-span-2">
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 sm:grid-cols-[185px_auto] md:col-span-2 md:grid-cols-[240px_auto]">
                         <div className="min-w-0">
                           {idx === 0 && <div className="mb-0.5 text-muted">สาขาวิชา</div>}
                           <div className="whitespace-pre-line break-words leading-[1.6] font-medium text-ink">
@@ -458,11 +455,11 @@ export function CandidateInfoCard({
               {jobs.length === 0 ? (
                 <p className="text-sm font-medium text-ink">ไม่พบ</p>
               ) : (
-                <dl className={gridCls}>
+                <dl className={workGridCls}>
                   {jobs.map((w, i) => (
                     <div key={i} className="contents">
                       <dt className="text-muted tabular-nums">{period(w.start, w.end)}</dt>
-                      <dd className="min-w-0">
+                      <dd className={`min-w-0 ${i % 2 === 0 ? "md:col-span-2" : ""}`}>
                         <div className="font-medium text-ink">
                           {w.position ?? "ไม่ระบุตำแหน่ง"}
                         </div>
