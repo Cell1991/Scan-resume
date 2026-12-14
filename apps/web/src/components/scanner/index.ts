@@ -1,1 +1,0 @@
-export { ResumeScanner } from "./ResumeScanner";

@@ -4,7 +4,6 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/dev-all.mjs",
-    "dev:next": "node -e \"console.log('Run apps/web separately on :3000 if comparing Next.js')\"",
     "test:gateway": "npm --prefix apps/gateway test",
     "build:vue2": "npm --prefix apps/web-vue2 run build"
   }

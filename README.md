@@ -1,55 +1,34 @@
-# Scan-Resume (AI Resume Scanner & ATS Optimizer)
+# iScan — AI Resume Scanner & ATS Optimizer
 
-An AI-powered Resume Scanner and ATS Optimization platform combining:
-- **ATS & Keyword Matching** (Jobscan-style Hard/Soft skills gap & % Match Score)
-- **Real-time Editor & JD Import** (Teal-style live scoring & editing)
-- **Action Verbs & Impact Analysis** (Resume Worded-style bullet optimization)
-- **HR Persona Critique & Grading** (Resume Captain-style pass/fail & HR feedback)
+ระบบสแกนเรซูเม่ วิเคราะห์ความเหมาะสมกับตำแหน่งงาน ดึงรูปผู้สมัครอัตโนมัติ และออกรายงาน PDF
 
 ## Project Structure
 
 ```text
 Scan-resume/
 ├── apps/
-│   ├── web/          # Next.js (App Router + TypeScript + Tailwind CSS)
-│   ├── api/          # Python FastAPI (PDF/DOCX Parsing + ATS Scoring + LLM Critique)
-│   └── extension/    # (Phase 2) Chrome Extension for importing JDs from job boards
-├── supabase/         # PostgreSQL + pgvector migrations
-├── docker-compose.yml
+│   ├── web-vue2/     # Vue 2 + Vuetify 2 + Vite (Frontend :3000)
+│   ├── gateway/      # Express + Mongoose MongoDB (API Gateway :4000)
+│   └── api/          # Python FastAPI (OCR / PDF / Photo Extraction / AI Worker :8000)
+├── data/             # Local SQLite company catalog (company_catalog.db)
+├── scripts/
+│   └── dev-all.mjs   # Single-command dev runner for all 3 services
+├── package.json
 └── .env.example
 ```
 
 ## Quick Start
 
 ### 1. Environment Variables
-Copy `.env.example` to `.env` and fill in your keys:
+Copy `.env.example` to `.env` and fill in your keys (and ensure MongoDB is running on `mongodb://127.0.0.1:27017`):
 ```bash
 cp .env.example .env
 ```
 
-### 2. Run with Docker Compose
+### 2. Run All Services (Single Command)
 ```bash
-docker compose up --build
-```
-- Frontend: `http://localhost:3000`
-- Backend API Docs: `http://localhost:8000/docs`
-
-### 3. Run Manually (Development)
-
-**Backend (`apps/api`):**
-```bash
-cd apps/api
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python scripts/download_ocr_models.py # PP-OCRv5 neural Thai+EN ONNX models -> apps/api/models/ocr
-python scripts/download_tessdata.py   # Fallback Tesseract models -> apps/api/tessdata
-uvicorn app.main:app --reload --port 8000
-```
-
-**Frontend (`apps/web`):**
-```bash
-cd apps/web
-npm install
 npm run dev
 ```
+- **Frontend (Vue 2):** `http://127.0.0.1:3000`
+- **Gateway (Express + MongoDB):** `http://127.0.0.1:4000`
+- **AI / OCR Worker (FastAPI):** `http://127.0.0.1:8000/docs`
