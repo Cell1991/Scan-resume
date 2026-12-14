@@ -273,7 +273,7 @@ export function ResumeScanner() {
   const selectedFileUrl = selectedEntry ? getPreviewUrl(selectedEntry.id) : null;
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+    <div className="grid items-start gap-6 print:block lg:grid-cols-[340px_minmax(0,1fr)]">
       {/* LEFT: Soft Card — Upload + Ranked List + Per-Person Position */}
       <aside className="no-print flex min-w-0 flex-col gap-3 rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         {entries.length === 0 ? (

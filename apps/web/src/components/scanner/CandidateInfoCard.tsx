@@ -38,7 +38,7 @@ function splitLegacyEducation(summary: string | null): [string | null, string | 
 }
 
 /** University | faculty | grade. */
-function educationColumns(profile: CandidateProfileSummary): EduColumn[] {
+export function educationColumns(profile: CandidateProfileSummary): EduColumn[] {
   const legacy = profile.university === undefined && profile.faculty === undefined;
   const [university, faculty] = legacy
     ? splitLegacyEducation(profile.education)
@@ -60,7 +60,7 @@ function formatDob(iso: string | null): string | null {
   return m && d ? `${d}/${m}/${y} (พ.ศ. ${be})` : `${y} (พ.ศ. ${be})`;
 }
 
-function period(start: string | null, end: string | null): string {
+export function period(start: string | null, end: string | null): string {
   if (!start && !end) return "ไม่ระบุช่วงเวลา";
   return `${start ?? "?"} – ${end ?? "?"}`;
 }
@@ -70,7 +70,7 @@ function period(start: string | null, end: string | null): string {
  * Original rows keep their value (and "ไม่พบ" placeholders); form-only fields are added
  * in form order and shown only when the resume states them.
  */
-function mergeRows(
+export function mergeRows(
   info: ScanInfoRow[],
   form: ApplicationFormData | null | undefined
 ): ScanInfoRow[] {
@@ -216,11 +216,17 @@ export function CandidateInfoCard({
           {profile && (
             <section className="flex min-w-0 flex-col gap-3">
               <h3 className="text-[15px] font-semibold text-ink">ประวัติการศึกษา</h3>
-              <div className="grid grid-cols-1 gap-x-5 gap-y-2.5 text-sm sm:grid-cols-3">
+              <div className="flex flex-col gap-y-2.5 text-sm sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-10">
                 {educationColumns(profile).map((c) => (
-                  <div key={c.label} className="min-w-0">
+                  <div key={c.label} className="min-w-0 max-w-full">
                     <div className="text-muted">{c.label}</div>
-                    <div className="mt-0.5 break-words font-medium text-ink">{c.value}</div>
+                    <div
+                      className={`mt-0.5 break-words font-medium text-ink ${
+                        c.label === "เกรด" ? "tabular-nums" : ""
+                      }`}
+                    >
+                      {c.value}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -228,7 +234,11 @@ export function CandidateInfoCard({
           )}
 
           {form && (
-            <section className="flex min-w-0 flex-col gap-3">
+            <section
+              className={`flex min-w-0 flex-col gap-3 ${
+                profile ? "border-t border-line-soft pt-4" : ""
+              }`}
+            >
               <h3 className="text-[15px] font-semibold text-ink">ประวัติการทำงาน</h3>
               {jobs.length === 0 ? (
                 <p className="text-sm font-medium text-ink">ไม่พบ</p>

@@ -322,10 +322,6 @@ def _evaluate_parsed_resume(
         ScanInfoRow(label="อีเมล", value=parsed.contact.email or "ไม่พบ"),
         ScanInfoRow(label="เบอร์โทรศัพท์", value=parsed.contact.phone or "ไม่พบ"),
         ScanInfoRow(
-            label="ความยาวเอกสาร",
-            value=f"{parsed.metadata.page_count} หน้า · ประมาณ {parsed.metadata.word_count} คำ",
-        ),
-        ScanInfoRow(
             label="ภาษาที่ใช้",
             value=_document_language_label(parsed),
         ),

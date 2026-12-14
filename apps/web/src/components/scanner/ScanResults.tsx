@@ -8,8 +8,6 @@ import {
   ExternalLink,
   Eye,
   Printer,
-  Sparkles,
-  Star,
   X,
 } from "lucide-react";
 import { recommendJobsFromText, saveScanHistory } from "@/lib/api";
@@ -24,6 +22,7 @@ import type {
   TipLevel,
 } from "@/types/scan";
 import { CandidateInfoCard } from "./CandidateInfoCard";
+import { CandidatePrintReport } from "./CandidatePrintReport";
 import { ResumePreviewModal } from "./ResumePreviewModal";
 
 const card =
@@ -79,14 +78,15 @@ function normalizeInfoRows(rows: ScanInfoRow[]): ScanInfoRow[] {
       row.label === "ระบบ OCR" ||
       row.label === "วิธีอ่านข้อความ" ||
       row.label === "วิธีอ่านเอกสาร" ||
-      row.label === "ความแม่นยำการอ่าน"
+      row.label === "ความแม่นยำการอ่าน" ||
+      row.label === "ความยาวเอกสาร" ||
+      row.label === "จำนวนหน้า / คำ"
     ) {
       continue;
     }
     const labelMap: Record<string, string> = {
       ชื่อผู้สมัคร: "ชื่อ-นามสกุล",
       เบอร์โทร: "เบอร์โทรศัพท์",
-      "จำนวนหน้า / คำ": "ความยาวเอกสาร",
       ภาษาเอกสาร: "ภาษาที่ใช้",
     };
     const label = labelMap[row.label] ?? row.label;
@@ -285,8 +285,9 @@ export function ScanResults({
     : undefined;
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* 1. DECISION HERO CARD */}
+    <>
+      <div className="screen-only flex flex-col gap-5">
+        {/* 1. DECISION HERO CARD */}
       <div className="flex flex-col gap-5 rounded-2xl border border-black/[0.06] bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         {/* Candidate Identity + Actions */}
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-soft pb-4">
@@ -549,12 +550,6 @@ export function ScanResults({
                       0 && (
                       <SkillTierSection
                         title="ทักษะหลักที่ต้องมี"
-                        icon={
-                          <Star
-                            className="size-3.5 fill-accent text-accent"
-                            aria-hidden
-                          />
-                        }
                         matched={hrDecision.must_have_matched}
                         missing={hrDecision.must_have_missing}
                         missingTone="critical"
@@ -629,12 +624,9 @@ export function ScanResults({
           {(aiJobsLoading || aiJobs.length > 0) && (
             <div className={`${card} gap-3`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="size-4 text-accent" aria-hidden />
-                  <h3 className="text-[15px] font-semibold text-ink">
-                    ตำแหน่งงานอื่นที่เหมาะกับผู้สมัครรายนี้
-                  </h3>
-                </div>
+                <h3 className="text-[15px] font-semibold text-ink">
+                  ตำแหน่งงานอื่นที่เหมาะกับผู้สมัครรายนี้
+                </h3>
                 {onSelectRecommendedJob && aiJobs.length > 0 && (
                   <span className="text-xs text-muted">คลิกเพื่อลองเทียบเกณฑ์</span>
                 )}
@@ -851,7 +843,20 @@ export function ScanResults({
         fileUrl={fileUrl}
         filename={filename}
       />
-    </div>
+      </div>
+
+      <CandidatePrintReport
+        report={report}
+        candidateName={candidateName}
+        candidateAge={candidateAge}
+        candidateEmail={candidateEmail}
+        jobTitle={jobTitle}
+        filename={filename}
+        cleanInfo={cleanInfo}
+        heroBars={heroBars}
+        seniorityLabel={seniorityLabel}
+      />
+    </>
   );
 }
 
@@ -910,7 +915,6 @@ function SegmentedTab({
 
 function SkillTierSection({
   title,
-  icon,
   matched,
   missing,
   missingTone,
@@ -919,7 +923,6 @@ function SkillTierSection({
   onSelectSkill,
 }: {
   title: string;
-  icon?: React.ReactNode;
   matched: string[];
   missing: string[];
   missingTone: "critical" | "neutral";
@@ -931,8 +934,7 @@ function SkillTierSection({
   return (
     <div className="flex flex-col gap-2 border-t border-line-soft pt-3 first:border-t-0 first:pt-0">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
-          {icon}
+        <span className="text-sm font-semibold text-ink">
           {title}
         </span>
         <span className="text-xs font-medium text-muted tabular-nums">
@@ -949,13 +951,12 @@ function SkillTierSection({
               type="button"
               disabled={!hasEvidence}
               onClick={() => hasEvidence && onSelectSkill(s)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-all ${
+              className={`inline-flex items-center rounded-lg px-2.5 py-1 text-[13px] font-medium transition-all ${
                 isSelected
                   ? "bg-ok text-white"
                   : "bg-ok-bg text-ok hover:brightness-95"
               } ${hasEvidence ? "cursor-pointer" : "cursor-default"}`}
             >
-              <Check className="size-3" strokeWidth={2.5} aria-hidden />
               {s}
             </button>
           );
