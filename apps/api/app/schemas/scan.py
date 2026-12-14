@@ -199,19 +199,13 @@ class ApplicationFormData(BaseModel):
     fields (gender, religion, marital/military status) are never used for scoring.
     """
 
-    first_name: str | None = None
-    last_name: str | None = None
-    nickname: str | None = None
     date_of_birth: str | None = None  # "YYYY-MM-DD" or "YYYY" (ค.ศ.)
-    age: int | None = None
     gender: str | None = None
     nationality: str | None = None
     religion: str | None = None
     marital_status: str | None = None
     military_status: str | None = None
 
-    phone: str | None = None
-    email: str | None = None
     line_id: str | None = None
     address: FormAddress | None = None
 

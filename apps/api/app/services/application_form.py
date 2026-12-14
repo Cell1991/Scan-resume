@@ -12,7 +12,6 @@ import re
 
 from app.schemas.scan import (
     ApplicationFormData,
-    ContactInfo,
     FormAddress,
     WorkHistoryEntry,
 )
@@ -259,21 +258,6 @@ def _normalize_military(value: str) -> str:
     return value
 
 
-def _split_name(candidate_name: str | None) -> tuple[str | None, str | None, str | None]:
-    if not candidate_name:
-        return None, None, None
-    nickname = None
-    base = candidate_name.strip()
-    m = re.search(r"\(([^)]+)\)\s*$", base)
-    if m:
-        nickname = m.group(1).strip() or None
-        base = base[: m.start()].strip()
-    words = base.split()
-    if not words:
-        return None, None, nickname
-    return words[0], (" ".join(words[1:]) or None), nickname
-
-
 # --- Work history -------------------------------------------------------------------------
 _COMPANY_STRONG_RE = re.compile(
     r"\b(?:co\.|ltd\.?|inc\.?|corp\.?|corporation|limited|llc|plc|pte)(?![A-Za-z])|บริษัท|จำกัด|มหาชน|ธนาคาร|หจก\.?|ห้างหุ้นส่วน",
@@ -430,7 +414,6 @@ def extract_work_history(sections: dict[str, str]) -> list[WorkHistoryEntry]:
 def extract_application_form(
     raw_text: str,
     sections: dict[str, str],
-    contact: ContactInfo,
 ) -> ApplicationFormData:
     fields = _collect_labeled_fields(_personal_lines(raw_text, sections))
 
@@ -445,25 +428,17 @@ def extract_application_form(
         token = re.match(r"@?[A-Za-z0-9._-]{2,40}", line_id)
         line_id = token.group(0) if token else None
 
-    first_name, last_name, nickname = _split_name(contact.candidate_name)
-
     def norm(key: str, fn) -> str | None:
         value = fields.get(key)
         return fn(value) if value else None
 
     return ApplicationFormData(
-        first_name=first_name,
-        last_name=last_name,
-        nickname=nickname,
         date_of_birth=extract_date_of_birth(raw_text),
-        age=contact.age,
         gender=norm("gender", _normalize_gender),
         nationality=norm("nationality", _normalize_nationality),
         religion=norm("religion", _normalize_religion),
         marital_status=norm("marital_status", _normalize_marital),
         military_status=norm("military_status", _normalize_military),
-        phone=contact.phone,
-        email=contact.email,
         line_id=line_id,
         address=parse_address(address_text) if address_text else None,
         desired_position=fields.get("desired_position"),

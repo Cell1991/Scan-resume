@@ -1,6 +1,5 @@
 from datetime import date
 
-from app.schemas.scan import ContactInfo
 from app.services.application_form import (
     extract_application_form,
     extract_work_history,
@@ -17,7 +16,7 @@ from app.services.section_parser import (
 def _form(text: str):
     text = normalize_text(text)
     sections, _, _ = segment_sections(text)
-    return extract_application_form(text, sections, extract_contact_info(text))
+    return extract_application_form(text, sections)
 
 
 THAI_RESUME = """นายสมชาย ใจดี (ป๊อป)
@@ -47,9 +46,6 @@ Line ID: somchai.pop
 
 def test_thai_resume_personal_fields():
     form = _form(THAI_RESUME)
-    assert form.first_name == "สมชาย"
-    assert form.last_name == "ใจดี"
-    assert form.nickname == "ป๊อป"
     assert form.date_of_birth == "1997-03-12"
     assert form.gender == "ชาย"
     assert form.nationality == "ไทย"
@@ -60,7 +56,6 @@ def test_thai_resume_personal_fields():
     assert form.desired_position == "นักพัฒนาซอฟต์แวร์"
     assert form.expected_salary == "35,000 บาท"
     assert form.available_start == "ทันที"
-    assert form.phone and form.email
 
 
 def test_thai_address_continues_to_next_line_and_is_split():
@@ -133,7 +128,7 @@ def test_prose_mentions_of_labels_are_ignored():
         "Experience\nAnalyst | Foo Co., Ltd. | 2020 - 2022\n- ดูแลข้อมูลที่อยู่ลูกค้า"
     )
     sections, _, _ = segment_sections(text)
-    form = extract_application_form(text, sections, ContactInfo(candidate_name="Somchai Jaidee"))
+    form = extract_application_form(text, sections)
     assert form.address is None
     assert form.gender is None
 
@@ -180,8 +175,8 @@ def test_pdf_nbsp_and_soft_hyphen_text_is_normalized():
     assert "ม.ค. 2564 - ปัจจุบัน" in text
     assert "\n- ดูแลระบบ" in text
     assert text.endswith("information")  # in-word soft hyphen is only a hyphenation hint
+    assert extract_contact_info(text).phone == "081-234-5678"
     form = _form(raw)
-    assert form.phone == "081-234-5678"
     assert form.work_history[0].start == "01/2021"
 
 

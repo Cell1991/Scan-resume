@@ -117,18 +117,12 @@ export interface WorkHistoryEntry {
 
 /** Values stated in the resume, for copying into a job application form. Never used for scoring. */
 export interface ApplicationFormData {
-  first_name: string | null;
-  last_name: string | null;
-  nickname: string | null;
   date_of_birth: string | null;
-  age: number | null;
   gender: string | null;
   nationality: string | null;
   religion: string | null;
   marital_status: string | null;
   military_status: string | null;
-  phone: string | null;
-  email: string | null;
   line_id: string | null;
   address: FormAddress | null;
   desired_position: string | null;

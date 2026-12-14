@@ -402,9 +402,7 @@ def _evaluate_parsed_resume(
         critique=critique,
         candidateProfile=profile,
         hrDecision=hr_decision,
-        applicationForm=extract_application_form(
-            parsed.raw_text, parsed.sections, parsed.contact
-        ),
+        applicationForm=extract_application_form(parsed.raw_text, parsed.sections),
         extractedText=parsed.raw_text,
         ocrEngine=parsed.metadata.ocr_engine,
         ocrConfidence=parsed.metadata.ocr_confidence,
