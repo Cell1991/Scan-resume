@@ -37,12 +37,56 @@ function splitLegacyEducation(summary: string | null): [string | null, string | 
   return only && /university|institute|มหาวิทยาลัย|สถาบัน/i.test(only) ? [only, null] : [null, only];
 }
 
+// Education year or year-range ("2560 - 2564", "2016-2020", "2019 - ปัจจุบัน")
+const EDU_YEAR_RANGE_RE =
+  /\s*(?:\||·|,|-)?\s*\(?\s*((?:19|20|25)\d{2}(?:\s*[-–—]\s*(?:(?:19|20|25)\d{2}|ปัจจุบัน|present|current))?)\s*\)?\s*/gi;
+
+function extractYearRanges(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const years: string[] = [];
+  for (const match of text.matchAll(EDU_YEAR_RANGE_RE)) {
+    const normalized = (match[1] ?? "").replace(/\s+/g, " ").trim();
+    if (normalized && !years.includes(normalized)) years.push(normalized);
+  }
+  return years;
+}
+
+function moveYearRangeToUniversity(
+  university: string | null,
+  faculty: string | null,
+  fallbackSummary?: string | null
+): [string | null, string | null] {
+  const facultyYears = extractYearRanges(faculty);
+  const cleanedFaculty = faculty
+    ? faculty
+        .replace(EDU_YEAR_RANGE_RE, " ")
+        .replace(/\s*[|·]\s*$/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim() || null
+    : null;
+
+  const years = facultyYears.length > 0 ? facultyYears : extractYearRanges(fallbackSummary);
+  if (years.length === 0 || !university) {
+    return [university, cleanedFaculty];
+  }
+  const yearLabel = years.join(", ");
+  const nextUniversity = university.includes(yearLabel)
+    ? university
+    : `${university} (${yearLabel})`;
+  return [nextUniversity, cleanedFaculty];
+}
+
 /** University | faculty | grade. */
 export function educationColumns(profile: CandidateProfileSummary): EduColumn[] {
   const legacy = profile.university === undefined && profile.faculty === undefined;
-  const [university, faculty] = legacy
+  const [rawUniversity, rawFaculty] = legacy
     ? splitLegacyEducation(profile.education)
     : [profile.university ?? null, profile.faculty ?? null];
+  const [university, faculty] = moveYearRangeToUniversity(
+    rawUniversity,
+    rawFaculty,
+    profile.education
+  );
   return [
     { label: "มหาวิทยาลัย", value: university || "ไม่ระบุ" },
     { label: "คณะ", value: faculty || "ไม่ระบุ" },
@@ -216,12 +260,12 @@ export function CandidateInfoCard({
           {profile && (
             <section className="flex min-w-0 flex-col gap-3">
               <h3 className="text-[15px] font-semibold text-ink">ประวัติการศึกษา</h3>
-              <div className="flex flex-col gap-y-2.5 text-sm sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-10">
+              <div className="grid grid-cols-1 gap-y-2.5 text-sm sm:grid-cols-[minmax(0,38fr)_minmax(0,50fr)_68px] sm:gap-x-6">
                 {educationColumns(profile).map((c) => (
-                  <div key={c.label} className="min-w-0 max-w-full">
+                  <div key={c.label} className="min-w-0">
                     <div className="text-muted">{c.label}</div>
                     <div
-                      className={`mt-0.5 break-words font-medium text-ink ${
+                      className={`mt-0.5 whitespace-pre-line break-words leading-[1.6] font-medium text-ink ${
                         c.label === "เกรด" ? "tabular-nums" : ""
                       }`}
                     >

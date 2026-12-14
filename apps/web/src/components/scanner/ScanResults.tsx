@@ -435,9 +435,9 @@ export function ScanResults({
           </div>
         </div>
 
-        {/* Quiet 3-Column Metadata Strip (education lives in the candidate info card) */}
+        {/* Quiet 3-Item Metadata Strip (education lives in the candidate info card) */}
         {candidateProfile && (
-          <div className="grid grid-cols-2 gap-4 border-t border-line-soft pt-4 sm:grid-cols-3">
+          <div className="flex flex-col gap-y-3 border-t border-line-soft pt-4 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-10">
             <QuietFact
               label="ประสบการณ์"
               value={candidateProfile.experience_label}
@@ -451,16 +451,16 @@ export function ScanResults({
                   : "ไม่ระบุ"
               }
             />
-            <div className="min-w-0">
+            <div className="min-w-0 max-w-full">
               <div className="text-xs text-muted">ลิงก์ผลงาน</div>
               {hasLinks ? (
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1">
                   {candidateProfile.github_url && (
                     <a
                       href={candidateProfile.github_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline"
+                      className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-accent hover:underline"
                     >
                       GitHub
                       <ExternalLink className="size-3" aria-hidden />
@@ -471,7 +471,7 @@ export function ScanResults({
                       href={candidateProfile.linkedin_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline"
+                      className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-accent hover:underline"
                     >
                       LinkedIn
                       <ExternalLink className="size-3" aria-hidden />
@@ -483,7 +483,7 @@ export function ScanResults({
                       href={url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline"
+                      className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-accent hover:underline"
                     >
                       เว็บไซต์ผลงาน
                       <ExternalLink className="size-3" aria-hidden />
