@@ -15,6 +15,7 @@ node_modules/
 apps/web/.next/
 apps/web/out/
 apps/web/build/
+apps/web-vue2/dist/
 apps/web/next-env.d.ts
 *.tsbuildinfo
 npm-debug.log*

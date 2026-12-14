@@ -1,0 +1,77 @@
+:root {
+  --color-ink: #14161c;
+  --color-ink-2: #3a3f4b;
+  --color-muted: #5d6270;
+  --color-page: #f4f5f7;
+  --color-line: #e3e5ea;
+  --color-line-soft: #eef0f3;
+  --color-track: #e9ecf4;
+  --color-accent: #2347c8;
+  --color-accent-dark: #16308f;
+  --color-accent-soft: #eef1fb;
+  --color-ok-bg: #e6f4ea;
+  --color-ok: #1e6b34;
+  --color-warn-bg: #fff1e5;
+  --color-warn: #9a4a06;
+  --color-bad-bg: #fdecec;
+  --color-bad: #b42318;
+}
+
+html,
+body,
+.v-application {
+  font-family: "Plus Jakarta Sans", "Anuphan", system-ui, sans-serif !important;
+  background-color: var(--color-page) !important;
+  color: var(--color-ink);
+}
+
+.iscan-card {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 16px !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body,
+  .v-application,
+  .v-application--wrap,
+  .v-main {
+    background: #ffffff !important;
+    color: #14161c !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print,
+  .screen-only,
+  .v-app-bar {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
+}
