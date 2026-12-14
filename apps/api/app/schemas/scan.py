@@ -141,6 +141,8 @@ class CandidateProfileSummary(BaseModel):
     experience_label: str = "ไม่ระบุช่วงเวลา"
     seniority_level: str = "นักศึกษา / จบใหม่"
     education: str | None = None
+    university: str | None = None
+    faculty: str | None = None  # stated faculty, else degree + major
     gpax: str | None = None
     languages: list[str] = Field(default_factory=list)
     github_url: str | None = None

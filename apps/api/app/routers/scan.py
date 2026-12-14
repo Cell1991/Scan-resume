@@ -92,6 +92,13 @@ LANG_LABEL: dict[str, str] = {
     "unknown": "ไม่ระบุ",
 }
 
+
+def _document_language_label(parsed: ParsedResume) -> str:
+    """Any Thai text in the resume makes it a Thai document for HR purposes."""
+    if any("฀" <= ch <= "๿" for ch in parsed.raw_text):
+        return "ไทย"
+    return LANG_LABEL.get(parsed.metadata.detected_language, "ไม่ระบุ")
+
 TEXT_SOURCE_LABEL: dict[str, str] = {
     "text": "อ่านจากไฟล์เอกสาร",
     "ocr": "อ่านจากรูปภาพ",
@@ -320,7 +327,7 @@ def _evaluate_parsed_resume(
         ),
         ScanInfoRow(
             label="ภาษาที่ใช้",
-            value=LANG_LABEL.get(parsed.metadata.detected_language, "ไม่ระบุ"),
+            value=_document_language_label(parsed),
         ),
     ]
 
@@ -531,6 +538,12 @@ async def reevaluate_scan_report(payload: ReevaluateRequest) -> ScanReport:
     if not isinstance(profile, CandidateProfileSummary):
         profile = extract_candidate_profile(
             raw_text=raw_text, sections=sections, contact=contact
+        )
+    elif not {"university", "faculty"} <= profile.model_fields_set and raw_text:
+        # Reports saved before the university/faculty split: fill them from the resume text
+        fresh = extract_candidate_profile(raw_text=raw_text, sections=sections, contact=contact)
+        profile = profile.model_copy(
+            update={"university": fresh.university, "faculty": fresh.faculty}
         )
 
     min_exp_val = max(0.0, float(payload.min_experience_years or 0.0))

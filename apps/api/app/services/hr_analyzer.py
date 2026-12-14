@@ -294,6 +294,110 @@ def _extract_education_summary(raw_text: str, sections: dict[str, str]) -> tuple
     return edu_summary, gpax
 
 
+_FACULTY_RE = re.compile(
+    r"คณะ\s*[฀-๿]+|"
+    r"(?:faculty|school)\s+of\s+[A-Za-z&' ]+?(?=\s*(?:[,|·(]|$)|\s+(?:at|-|–)\s|\s+[A-Z][\w'.]*(?:\s+[A-Z][\w'.]*)*\s+(?:University|Institute))",
+    re.IGNORECASE,
+)
+_EDU_FRAGMENT_SPLIT_RE = re.compile(r"\s*[|·•●,;()\[\]]\s*|\s+[-–—]\s+")
+_YEAR_TOKEN_RE = re.compile(r"(?<!\d)(?:19|20|25)\d{2}(?!\d)")
+
+# University *name* (not just the keyword), so it can be cut out of a line that also holds
+# the faculty/major: "Bachelor of Engineering Chulalongkorn University", "วิศวกรรมคอมพิวเตอร์ มหาวิทยาลัยมหิดล"
+_CAP_WORD = r"[A-Z][\w'’.&-]*"
+_UNI_TAIL_STOP = r"(?:Faculty|School|College|Department|Bachelor|Master|Major|Program|Degree)\b"
+_UNIVERSITY_NAME_RE = re.compile(
+    r"(?:มหาวิทยาลัย|สถาบันเทคโนโลยี|สถาบันบัณฑิต)[฀-๿]+(?:\s*วิทยาเขต\s*[฀-๿]+)?|"
+    rf"(?:(?:{_CAP_WORD})\s+){{0,4}}(?:University|Institute)"
+    rf"(?:\s+of(?:\s+(?!{_UNI_TAIL_STOP})(?:of|the|and|&|{_CAP_WORD}))+)?"
+    r"(?:\s+International\s+College)?"
+)
+# Field/degree words that precede a university name but are not part of it
+_NOT_UNI_NAME_WORDS = frozenset({
+    "bachelor", "master", "doctor", "degree", "major", "faculty", "school", "department",
+    "engineering", "science", "sciences", "arts", "business", "administration", "computer",
+    "management", "economics", "accounting", "marketing", "law", "medicine", "education",
+    "information", "communication", "communications", "finance", "architecture", "nursing",
+    "pharmacy", "political", "psychology", "statistics", "mathematics", "physics",
+    "chemistry", "biology", "design", "studies", "technology",
+})
+
+
+# Pieces next to a university name that are not a faculty: places, abbreviations ("MUIC"), dates
+_NOT_FACULTY_PIECE_RE = re.compile(
+    r"^(?:[A-Z]{2,8}|bangkok|thailand|nonthaburi|pathum\s*thani|chiang\s*mai|khon\s*kaen|"
+    r"songkhla|hat\s*yai|phitsanulok|salaya|rangsit|ladkrabang|thonburi|"
+    r"กรุงเทพ(?:มหานคร|ฯ)?|ประเทศไทย|present|current|ปัจจุบัน)$",
+    re.IGNORECASE,
+)
+
+
+def _split_university_name(frag: str) -> tuple[str | None, str]:
+    """Cut the university name out of a fragment; return (name, remaining text)."""
+    m = _UNIVERSITY_NAME_RE.search(frag)
+    if not m:
+        return None, frag
+    words = m.group(0).split()
+    # Drop leading field words ("Engineering Chulalongkorn University" -> "Chulalongkorn University")
+    while len(words) > 1 and words[0].lower().strip(".,") in _NOT_UNI_NAME_WORDS and words[1] not in ("University", "Institute"):
+        words.pop(0)
+    name = " ".join(words)
+    start = m.start() + m.group(0).index(name)
+    rest = (frag[:start] + " " + frag[start + len(name):]).strip(" ,.-–—")
+    return name, re.sub(r"\s+", " ", rest)
+
+
+def _extract_university_and_faculty(
+    raw_text: str, sections: dict[str, str]
+) -> tuple[str | None, str | None]:
+    """Return (university, faculty) of the first education entry.
+
+    Faculty is the stated "คณะ..." / "Faculty of ..."; without one, the degree line
+    (degree + major) is used since it is what the candidate studied.
+    """
+    edu_text = sections.get("education", "") or raw_text
+    university: str | None = None
+    faculty: str | None = None
+    degree: str | None = None
+
+    for raw_line in edu_text.splitlines():
+        line = raw_line.strip(" •●-*|")
+        if len(line) < 3:
+            continue
+        line = _YEAR_TOKEN_RE.sub(" ", _GPAX_RE.sub(" ", line))
+        line_has_university = False
+        unplaced: list[str] = []  # pieces of this line that are neither faculty nor university
+        for frag in _EDU_FRAGMENT_SPLIT_RE.split(line):
+            frag = re.sub(r"\s+", " ", frag).strip(" .:-–—")
+            if len(frag) < 3:
+                continue
+            fac = _FACULTY_RE.search(frag)
+            if fac:
+                if faculty is None:
+                    faculty = fac.group(0).strip()[:80]
+                frag = (frag[: fac.start()] + " " + frag[fac.end():]).strip(" ,.-–—")
+                if len(frag) < 3:
+                    continue
+            name, rest = _split_university_name(frag)
+            if name:
+                line_has_university = True
+                if university is None:
+                    university = name[:80]
+                if len(rest) >= 3 and not _NOT_FACULTY_PIECE_RE.match(rest):
+                    unplaced.insert(0, rest)
+            elif degree is None and _DEGREE_LINE_RE.search(frag):
+                degree = frag[:90]
+            elif re.search(r"[A-Za-z฀-๿]{3}", frag) and not _NOT_FACULTY_PIECE_RE.match(frag):
+                unplaced.append(frag)
+        # Whatever shares the line with the university name is the faculty/major
+        if line_has_university and degree is None and unplaced:
+            degree = unplaced[0][:90]
+        if university and (faculty or degree):
+            break
+
+    return university, faculty or degree
+
+
 def _extract_languages(raw_text: str, sections: dict[str, str]) -> list[str]:
     lang_text = sections.get("languages", "")
     sources = [lang_text] if lang_text else []
@@ -347,6 +451,7 @@ def extract_candidate_profile(
     """Build an HR-ready candidate snapshot (experience, seniority, education, GPAX, languages, links)."""
     exp_months, exp_label, seniority, _ = _extract_experience_summary(raw_text, sections, today=today)
     education, gpax = _extract_education_summary(raw_text, sections)
+    university, faculty = _extract_university_and_faculty(raw_text, sections)
     languages = _extract_languages(raw_text, sections)
 
     return CandidateProfileSummary(
@@ -354,6 +459,8 @@ def extract_candidate_profile(
         experience_label=exp_label,
         seniority_level=seniority,
         education=education,
+        university=university,
+        faculty=faculty,
         gpax=gpax,
         languages=languages,
         github_url=_normalize_url(contact.github_url),

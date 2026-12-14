@@ -89,9 +89,11 @@ function normalizeInfoRows(rows: ScanInfoRow[]): ScanInfoRow[] {
       "จำนวนหน้า / คำ": "ความยาวเอกสาร",
       ภาษาเอกสาร: "ภาษาที่ใช้",
     };
+    const label = labelMap[row.label] ?? row.label;
     out.push({
-      label: labelMap[row.label] ?? row.label,
-      value: row.value,
+      label,
+      // Older saved scans: any Thai in the resume counts as a Thai document
+      value: label === "ภาษาที่ใช้" && row.value === "ไทยและอังกฤษ" ? "ไทย" : row.value,
     });
   }
   return out;
@@ -432,22 +434,13 @@ export function ScanResults({
           </div>
         </div>
 
-        {/* Quiet 4-Column Metadata Strip */}
+        {/* Quiet 3-Column Metadata Strip (education lives in the candidate info card) */}
         {candidateProfile && (
-          <div className="grid grid-cols-2 gap-4 border-t border-line-soft pt-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 border-t border-line-soft pt-4 sm:grid-cols-3">
             <QuietFact
               label="ประสบการณ์"
               value={candidateProfile.experience_label}
               sub={seniorityLabel}
-            />
-            <QuietFact
-              label="การศึกษา"
-              value={candidateProfile.education || "ไม่ระบุ"}
-              sub={
-                candidateProfile.gpax
-                  ? `เกรดเฉลี่ย ${candidateProfile.gpax}`
-                  : undefined
-              }
             />
             <QuietFact
               label="ภาษา"
@@ -533,7 +526,11 @@ export function ScanResults({
       {activeTab === "overview" && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-4">
-            <CandidateInfoCard info={cleanInfo} form={report.applicationForm} />
+            <CandidateInfoCard
+              info={cleanInfo}
+              form={report.applicationForm}
+              profile={candidateProfile}
+            />
 
             <div className={`${card} gap-4`}>
               <h3 className="text-[15px] font-semibold text-ink">

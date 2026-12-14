@@ -64,6 +64,10 @@ export interface CandidateProfileSummary {
   experience_label: string;
   seniority_level: string;
   education: string | null;
+  /** Absent on scans saved before the university/faculty split. */
+  university?: string | null;
+  /** Stated faculty, else degree + major. */
+  faculty?: string | null;
   gpax: string | null;
   languages: string[];
   github_url: string | null;

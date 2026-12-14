@@ -2,10 +2,53 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
-import type { ApplicationFormData, ScanInfoRow } from "@/types/scan";
+import type {
+  ApplicationFormData,
+  CandidateProfileSummary,
+  ScanInfoRow,
+} from "@/types/scan";
 
 const card =
   "flex flex-col rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]";
+
+// Label/value pairs: one pair per row, two pairs per row from md up
+const gridCls =
+  "grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm md:grid-cols-[96px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-5";
+
+type EduColumn = { label: string; value: string };
+
+/** University | faculty | grade; scans saved before the split show the old combined text. */
+// Grade text inside the old combined summary ("GPA: 3.10", "เกรดเฉลี่ย 3.25")
+const GRADE_TEXT_RE =
+  /,?\s*(?:gpax?|grade\s+point(?:\s+average)?|เกรดเฉลี่ย)\s*[:=-]?\s*[0-4]\.\d{1,2}(?:\s*\/\s*4(?:\.0{1,2})?)?/gi;
+
+/**
+ * Scans saved before the university/faculty split only have the summary
+ * "degree · university" (the API's fixed separator): split it the same way.
+ */
+function splitLegacyEducation(summary: string | null): [string | null, string | null] {
+  if (!summary) return [null, null];
+  const parts = summary
+    .split(" · ")
+    .map((p) => p.replace(GRADE_TEXT_RE, "").replace(/\s{2,}/g, " ").trim().replace(/,$/, ""))
+    .filter(Boolean);
+  if (parts.length >= 2) return [parts[parts.length - 1], parts[0]];
+  const only = parts[0] ?? null;
+  return only && /university|institute|มหาวิทยาลัย|สถาบัน/i.test(only) ? [only, null] : [null, only];
+}
+
+/** University | faculty | grade. */
+function educationColumns(profile: CandidateProfileSummary): EduColumn[] {
+  const legacy = profile.university === undefined && profile.faculty === undefined;
+  const [university, faculty] = legacy
+    ? splitLegacyEducation(profile.education)
+    : [profile.university ?? null, profile.faculty ?? null];
+  return [
+    { label: "มหาวิทยาลัย", value: university || "ไม่ระบุ" },
+    { label: "คณะ", value: faculty || "ไม่ระบุ" },
+    { label: "เกรด", value: profile.gpax || "ไม่ระบุ" },
+  ];
+}
 
 const PLACEHOLDERS = new Set(["ไม่พบ", "ไม่ระบุ", "ไม่พบในส่วนหัว", "—", ""]);
 
@@ -77,8 +120,16 @@ function mergeRows(
   return out;
 }
 
-function toText(rows: ScanInfoRow[], form: ApplicationFormData | null | undefined): string {
+function toText(
+  rows: ScanInfoRow[],
+  form: ApplicationFormData | null | undefined,
+  profile: CandidateProfileSummary | null | undefined
+): string {
   const lines = rows.map((r) => `${r.label}: ${r.value}`);
+  if (profile) {
+    lines.push("", "ประวัติการศึกษา");
+    for (const c of educationColumns(profile)) lines.push(`${c.label}: ${c.value}`);
+  }
   const jobs = form?.work_history ?? [];
   if (jobs.length > 0) {
     lines.push("", "ประวัติการทำงาน");
@@ -96,9 +147,11 @@ function toText(rows: ScanInfoRow[], form: ApplicationFormData | null | undefine
 export function CandidateInfoCard({
   info,
   form,
+  profile,
 }: {
   info: ScanInfoRow[];
   form?: ApplicationFormData | null;
+  profile?: CandidateProfileSummary | null;
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const rows = mergeRows(info, form);
@@ -127,7 +180,7 @@ export function CandidateInfoCard({
         <h3 className="text-[15px] font-semibold text-ink">ข้อมูลผู้สมัคร</h3>
         <button
           type="button"
-          onClick={() => copy("__all__", toText(rows, form))}
+          onClick={() => copy("__all__", toText(rows, form, profile))}
           title="คัดลอกข้อมูลทั้งหมดสำหรับกรอกใบสมัคร"
           aria-label="คัดลอกข้อมูลทั้งหมด"
           className="no-print cursor-pointer rounded p-0.5 text-muted hover:text-accent"
@@ -136,7 +189,7 @@ export function CandidateInfoCard({
         </button>
       </div>
 
-      <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm md:grid-cols-[96px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-5">
+      <dl className={gridCls}>
         {rows.map((row) => (
           <div key={row.label} className="contents">
             <dt className="text-muted">{row.label}</dt>
@@ -158,28 +211,45 @@ export function CandidateInfoCard({
         ))}
       </dl>
 
-      {form && (
-        <h3 className="mt-2 border-t border-line-soft pt-4 text-[15px] font-semibold text-ink">
-          ประวัติการทำงาน
-        </h3>
-      )}
-      {form && jobs.length === 0 && (
-        <p className="text-sm font-medium text-ink">ไม่พบ</p>
-      )}
-      {jobs.length > 0 && (
-        <>
-          <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm md:grid-cols-[96px_minmax(0,1fr)_96px_minmax(0,1fr)] md:gap-x-5">
-            {jobs.map((w, i) => (
-              <div key={i} className="contents">
-                <dt className="text-muted tabular-nums">{period(w.start, w.end)}</dt>
-                <dd className="min-w-0">
-                  <div className="font-medium text-ink">{w.position ?? "ไม่ระบุตำแหน่ง"}</div>
-                  {w.company && <div className="text-muted">{w.company}</div>}
-                </dd>
+      {(form || profile) && (
+        <div className="mt-2 flex flex-col gap-5 border-t border-line-soft pt-4">
+          {profile && (
+            <section className="flex min-w-0 flex-col gap-3">
+              <h3 className="text-[15px] font-semibold text-ink">ประวัติการศึกษา</h3>
+              <div className="grid grid-cols-1 gap-x-5 gap-y-2.5 text-sm sm:grid-cols-3">
+                {educationColumns(profile).map((c) => (
+                  <div key={c.label} className="min-w-0">
+                    <div className="text-muted">{c.label}</div>
+                    <div className="mt-0.5 break-words font-medium text-ink">{c.value}</div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </dl>
-        </>
+            </section>
+          )}
+
+          {form && (
+            <section className="flex min-w-0 flex-col gap-3">
+              <h3 className="text-[15px] font-semibold text-ink">ประวัติการทำงาน</h3>
+              {jobs.length === 0 ? (
+                <p className="text-sm font-medium text-ink">ไม่พบ</p>
+              ) : (
+                <dl className={gridCls}>
+                  {jobs.map((w, i) => (
+                    <div key={i} className="contents">
+                      <dt className="text-muted tabular-nums">{period(w.start, w.end)}</dt>
+                      <dd className="min-w-0">
+                        <div className="font-medium text-ink">
+                          {w.position ?? "ไม่ระบุตำแหน่ง"}
+                        </div>
+                        {w.company && <div className="text-muted">{w.company}</div>}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </section>
+          )}
+        </div>
       )}
     </div>
   );

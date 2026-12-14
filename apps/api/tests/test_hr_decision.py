@@ -326,3 +326,80 @@ def test_pdf_hyperlink_uri_and_cefr_language_extraction() -> None:
     profile = resp.json()["candidateProfile"]
     assert profile["github_url"] == "https://github.com/Cell1991"
     assert any("CEFR B1" in lang for lang in profile["languages"])
+
+
+@pytest.mark.parametrize(
+    ("education_text", "expected"),
+    [
+        (
+            "มหาวิทยาลัยเกษตรศาสตร์\nวิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์ เกรดเฉลี่ย 3.25\n2558 - 2562",
+            ("มหาวิทยาลัยเกษตรศาสตร์", "วิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์"),
+        ),
+        (
+            "คณะวิศวกรรมศาสตร์ มหาวิทยาลัยเกษตรศาสตร์\nวศ.บ. วิศวกรรมคอมพิวเตอร์ เกรดเฉลี่ย 3.25",
+            ("มหาวิทยาลัยเกษตรศาสตร์", "คณะวิศวกรรมศาสตร์"),
+        ),
+        (
+            "B.Eng. in Computer Engineering, Chulalongkorn University, 2014 - 2018, GPA 3.45",
+            ("Chulalongkorn University", "B.Eng. in Computer Engineering"),
+        ),
+        (
+            "Faculty of Engineering Chulalongkorn University\nB.Eng. Computer Engineering GPAX 3.50/4.00",
+            ("Chulalongkorn University", "Faculty of Engineering"),
+        ),
+        (
+            "Bachelor of Science, Faculty of Science, Mahidol University (2016-2020)",
+            ("Mahidol University", "Faculty of Science"),
+        ),
+        (
+            "University of the Thai Chamber of Commerce | BBA Marketing | 2019",
+            ("University of the Thai Chamber of Commerce", "BBA Marketing"),
+        ),
+        # University name cut out of a line that also holds the faculty/major
+        ("Chulalongkorn University Faculty of Engineering", ("Chulalongkorn University", "Faculty of Engineering")),
+        ("Bachelor of Engineering Chulalongkorn University", ("Chulalongkorn University", "Bachelor of Engineering")),
+        (
+            "King Mongkut's University of Technology Thonburi Faculty of Science",
+            ("King Mongkut's University of Technology Thonburi", "Faculty of Science"),
+        ),
+        ("Computer Engineering, Kasetsart University", ("Kasetsart University", "Computer Engineering")),
+        (
+            "มหาวิทยาลัยเกษตรศาสตร์ คณะวิศวกรรมศาสตร์ สาขาวิศวกรรมคอมพิวเตอร์",
+            ("มหาวิทยาลัยเกษตรศาสตร์", "คณะวิศวกรรมศาสตร์"),
+        ),
+        ("วิศวกรรมคอมพิวเตอร์ มหาวิทยาลัยมหิดล", ("มหาวิทยาลัยมหิดล", "วิศวกรรมคอมพิวเตอร์")),
+        ("Asian Institute of Technology, Master of Engineering", ("Asian Institute of Technology", "Master of Engineering")),
+        # Places and abbreviations next to the name are not a faculty
+        ("Kasetsart University, Bangkok", ("Kasetsart University", None)),
+        (
+            "Mahidol University International College (MUIC) Business Administration",
+            ("Mahidol University International College", "Business Administration"),
+        ),
+        (
+            "มหาวิทยาลัยเกษตรศาสตร์ กรุงเทพฯ\nวิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์",
+            ("มหาวิทยาลัยเกษตรศาสตร์", "วิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรมคอมพิวเตอร์"),
+        ),
+    ],
+)
+def test_profile_splits_university_and_faculty(education_text: str, expected: tuple[str, str | None]) -> None:
+    text = "Somchai Jaidee\nEducation\n" + education_text
+    sections, _, _ = segment_sections(text)
+    profile = extract_candidate_profile(
+        raw_text=text, sections=sections, contact=extract_contact_info(text)
+    )
+    assert (profile.university, profile.faculty) == expected
+
+
+def test_reevaluate_fills_university_and_faculty_on_reports_saved_before_split() -> None:
+    pdf = _make_pdf_bytes(
+        ["John Smith", "john@example.com", "Education", "Bachelor of Computer Science, GPA: 3.10", "Naresuan University"]
+    )
+    report = client.post("/api/scan", files={"file": ("cv.pdf", pdf, "application/pdf")}).json()
+    # Simulate a report stored before the split existed
+    del report["candidateProfile"]["university"]
+    del report["candidateProfile"]["faculty"]
+
+    out = client.post("/api/scan/reevaluate", json={"report": report, "job_title": "Developer"}).json()
+    assert out["candidateProfile"]["university"] == "Naresuan University"
+    assert out["candidateProfile"]["faculty"] == "Bachelor of Computer Science"
+    assert out["candidateProfile"]["gpax"] == "3.10"
