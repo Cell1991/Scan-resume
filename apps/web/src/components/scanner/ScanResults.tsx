@@ -384,6 +384,7 @@ export function ScanResults({
                 strokeDasharray={CIRC}
                 strokeDashoffset={CIRC * (1 - score / 100)}
                 transform="rotate(-90 62 62)"
+                className="transition-[stroke-dashoffset,stroke] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -418,7 +419,7 @@ export function ScanResults({
                   <span className="truncate text-muted">{m.label}</span>
                   <div className="h-1.5 overflow-hidden rounded-full bg-track">
                     <div
-                      className="h-full rounded-full bg-ink/85 transition-[width] duration-300"
+                      className="h-full rounded-full bg-ink/85 transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
                       style={{ width: `${m.value}%` }}
                     />
                   </div>

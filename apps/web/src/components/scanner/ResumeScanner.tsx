@@ -193,25 +193,38 @@ export function ResumeScanner() {
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [entries, activeMultiIds.length, selectedEntry?.id, setSelectedId]);
 
+  function toggleMultiSelect(entryId: string) {
+    setMultiSelectedIds((prev) => {
+      const clean = prev.filter((id) => entries.some((item) => item.id === id));
+      if (clean.includes(entryId)) {
+        return clean.filter((id) => id !== entryId);
+      }
+      // If starting multi-select from a currently viewed card, include it naturally
+      if (clean.length === 0 && selectedEntry && selectedEntry.id !== entryId) {
+        return [selectedEntry.id, entryId];
+      }
+      return [...clean, entryId];
+    });
+    lastAnchorIdRef.current = entryId;
+    setSelectedId(entryId);
+  }
+
+  function handleRankBadgeClick(e: React.MouseEvent, entryId: string) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.shiftKey && selectContiguousRange(entryId)) {
+      return;
+    }
+    toggleMultiSelect(entryId);
+  }
+
   function handleCardClick(
     e: React.MouseEvent,
     entryId: string
   ) {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      setMultiSelectedIds((prev) => {
-        const clean = prev.filter((id) => entries.some((item) => item.id === id));
-        if (clean.includes(entryId)) {
-          return clean.filter((id) => id !== entryId);
-        }
-        // If starting Ctrl+click from a currently viewed card, include it naturally
-        if (clean.length === 0 && selectedEntry && selectedEntry.id !== entryId) {
-          return [selectedEntry.id, entryId];
-        }
-        return [...clean, entryId];
-      });
-      lastAnchorIdRef.current = entryId;
-      setSelectedId(entryId);
+      toggleMultiSelect(entryId);
       return;
     }
 
@@ -454,17 +467,22 @@ export function ResumeScanner() {
                   >
                     <div className="flex items-center gap-2">
                       {entries.length >= 2 && (
-                        <span
-                          className={`flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums transition-colors ${
+                        <button
+                          type="button"
+                          onClick={(e) => handleRankBadgeClick(e, entry.id)}
+                          aria-label={`เลือก ${displayName}`}
+                          aria-pressed={isMultiChecked}
+                          title="คลิกเพื่อเลือกหลายรายการ"
+                          className={`flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-[11px] font-bold tabular-nums transition-colors ${
                             isMultiChecked
-                              ? "bg-accent text-white"
+                              ? "bg-accent text-white hover:bg-accent-dark"
                               : highlighted
-                              ? "bg-accent/15 text-accent-dark"
-                              : "bg-black/[0.045] text-muted"
+                              ? "bg-accent/15 text-accent-dark hover:bg-accent hover:text-white"
+                              : "bg-black/[0.045] text-muted hover:bg-accent/15 hover:text-accent-dark"
                           }`}
                         >
                           {idx + 1}
-                        </span>
+                        </button>
                       )}
                       <span
                         className={`min-w-0 flex-1 truncate text-sm font-semibold ${
