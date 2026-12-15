@@ -175,3 +175,9 @@ export async function deleteScanHistory(scanId) {
   });
   if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถลบประวัติได้"));
 }
+
+export async function getSkillsCatalog() {
+  const res = await fetch(`${API_BASE_URL}/api/skills`);
+  if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถดึงรายการทักษะได้"));
+  return res.json();
+}

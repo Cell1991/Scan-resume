@@ -4,6 +4,7 @@ import vuetify from "./plugins/vuetify";
 import router from "./router";
 import store from "./store";
 import "./styles/main.css";
+import "./styles/tailwind.css";
 
 Vue.config.productionTip = false;
 

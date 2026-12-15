@@ -1,0 +1,122 @@
+/* Tailwind next to Vuetify. The pages are ported from the Next.js version, which was
+ * plain Tailwind, so the same class strings give the same look.
+ *
+ * - No Tailwind preflight: it would restyle Vuetify's own components. A small reset
+ *   below covers what the ported markup relies on instead.
+ * - Utilities are `important`: Vuetify's CSS is unlayered (and partly !important), so
+ *   without this it would win over layered Tailwind classes it shares names with
+ *   (.flex, .rounded-xl, spacing helpers, `.v-application p` margins). */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+/* Only the Tailwind-built page(s) are scanned: the other pages use their own CSS, and
+ * important utilities generated from their class names (flex, grid, border...) would
+ * override it. Add a file here when porting another page to Tailwind. */
+@import "tailwindcss/utilities.css" layer(utilities) important source(none);
+@source "../views/CriteriaView.vue";
+@source "../components/ui/TwSelect.vue";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Anuphan", system-ui, sans-serif;
+
+  --color-ink: #14161c;
+  --color-ink-2: #3a3f4b;
+  --color-muted: #5d6270;
+  --color-page: #f4f5f7;
+  --color-line: #e3e5ea;
+  --color-line-soft: #eef0f3;
+  --color-field: #cdd1da;
+  --color-track: #e9ecf4;
+
+  --color-accent: #2347c8;
+  --color-accent-dark: #16308f;
+  --color-accent-soft: #eef1fb;
+
+  --color-ok-bg: #e6f4ea;
+  --color-ok: #1e6b34;
+  --color-warn-bg: #fff1e5;
+  --color-warn: #9a4a06;
+  --color-warn-line: #e8a867;
+  --color-bad-bg: #fdecec;
+  --color-bad: #b42318;
+}
+
+/* Minimal reset for the ported markup (the parts of Tailwind preflight it relies on) */
+@layer base {
+  .tw-page,
+  .tw-page *,
+  .tw-page ::before,
+  .tw-page ::after {
+    box-sizing: border-box;
+    border: 0 solid;
+  }
+
+  .tw-page :is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote) {
+    margin: 0;
+  }
+
+  .tw-page :is(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .tw-page :is(ul, ol) {
+    list-style: none;
+    padding: 0;
+  }
+
+  .tw-page :is(img, svg, video, canvas, iframe) {
+    display: block;
+    vertical-align: middle;
+  }
+
+  .tw-page :is(img, video) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .tw-page :is(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+  }
+
+  .tw-page button {
+    cursor: pointer;
+  }
+
+  .tw-page a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  .tw-page table {
+    border-collapse: collapse;
+    text-indent: 0;
+    border-color: inherit;
+  }
+}
+
+/* Vuetify rules that clash with Tailwind class names and are not overridden by an
+ * important utility unless the element also sets that property */
+/* Vuetify 2's grid gives every .flex "flex: 1 1 auto; max-width: 100%", which made
+ * Tailwind flex containers (photo frame, print button, skill tiers) stretch. The app no
+ * longer uses Vuetify's grid, so restore the CSS defaults; flex-1 etc. are !important. */
+.v-application .tw-page .flex,
+.v-application .tw-page.flex {
+  flex: 0 1 auto;
+  max-width: none;
+  padding: 0;
+}
+
+.v-application .tw-page p {
+  margin-bottom: 0;
+}
+
+.v-application .tw-page :is(ul, ol) {
+  padding-left: 0;
+}
+
+.v-application .tw-page a {
+  color: inherit;
+}
