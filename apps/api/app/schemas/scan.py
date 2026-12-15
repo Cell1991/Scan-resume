@@ -231,7 +231,7 @@ class ApplicationFormData(BaseModel):
 
 
 class ScanReport(BaseModel):
-    """Unified response contract matching apps/web ScanResults.tsx."""
+    """Unified response contract matching apps/web-vue2 ScanResults.vue."""
 
     score: int = Field(ge=0, le=100)
     atsPassed: bool
@@ -260,12 +260,9 @@ class ScanReport(BaseModel):
     ocrEngine: str | None = None
     ocrConfidence: float | None = None
 
-    # Score source transparency (real UAT AI score vs local custom criteria score)
+    # Score source transparency (local criteria score)
     scoreSource: Literal["uat_ai", "local"] = "local"
     uatScorePending: bool = False
-    uatScoreDetails: dict[str, float] = Field(default_factory=dict)
-    uatTotalScore: float | None = None
-    uatFullScore: float | None = None
 
 
 class BatchScanItem(BaseModel):

@@ -13,7 +13,6 @@
  * override it. Add a file here when porting another page to Tailwind. */
 @import "tailwindcss/utilities.css" layer(utilities) important source(none);
 @source "../views/CriteriaView.vue";
-@source "../components/ui/TwSelect.vue";
 
 @theme {
   --font-sans: "Plus Jakarta Sans", "Anuphan", system-ui, sans-serif;

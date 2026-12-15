@@ -148,14 +148,16 @@ def _extract_from_image_bytes(content: bytes) -> str | None:
     bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if bgr is None or bgr.size == 0:
         return None
-    cropped = _detect_face_crop_bgr(bgr)
+    faces = _detect_faces_bgr(bgr)
+    if not faces:
+        return None
+    cropped = _crop_face_portrait(bgr, faces)
     if cropped is not None:
         return _bgr_to_data_url(cropped)
     # If the uploaded image ITSELF is already a standalone portrait photo, accept it
     h, w = bgr.shape[:2]
     if min(w, h) >= _MIN_SIDE_PX and _portrait_shape(w, h) and max(w, h) <= 900:
-        if _has_face(bgr):
-            return _bgr_to_data_url(bgr)
+        return _bgr_to_data_url(bgr)
     return None
 
 
@@ -203,10 +205,20 @@ def _detect_face_crop_bgr(bgr: np.ndarray) -> np.ndarray | None:
     faces = _detect_faces_bgr(bgr)
     if not faces:
         return None
+    return _crop_face_portrait(bgr, faces)
+
+
+def _crop_face_portrait(
+    bgr: np.ndarray,
+    faces: list[tuple[int, int, int, int]],
+) -> np.ndarray | None:
     h, w = bgr.shape[:2]
     # Prefer largest face in the upper 70% of the page (where resume portraits sit)
-    faces.sort(key=lambda b: (0 if (b[1] + b[3] / 2) <= h * 0.72 else 1, -(b[2] * b[3])))
-    fx, fy, fw, fh = faces[0]
+    ranked = sorted(
+        faces,
+        key=lambda b: (0 if (b[1] + b[3] / 2) <= h * 0.72 else 1, -(b[2] * b[3])),
+    )
+    fx, fy, fw, fh = ranked[0]
 
     # Expand face box into a natural head-and-shoulders resume portrait
     pad_x = int(round(fw * 0.55))
@@ -223,21 +235,21 @@ def _detect_face_crop_bgr(bgr: np.ndarray) -> np.ndarray | None:
         return None
     crop = bgr[y1:y2, x1:x2]
     # Guard against flat false-positive crops (blank walls/boxes)
-    if not _bgr_looks_colourful(crop):
+    if _count_quantized_colours(crop) < 80:
         return None
     return crop
 
 
-def _bgr_looks_colourful(bgr: np.ndarray) -> bool:
-    step_y = max(1, bgr.shape[0] // 48)
-    step_x = max(1, bgr.shape[1] // 48)
-    thumb = bgr[::step_y, ::step_x] >> 3
+def _count_quantized_colours(arr: np.ndarray) -> int:
+    step_y = max(1, arr.shape[0] // 48)
+    step_x = max(1, arr.shape[1] // 48)
+    thumb = arr[::step_y, ::step_x] >> 3  # 5 bits per channel
     colours = np.unique(
         (thumb[..., 0].astype(np.int32) << 10)
         | (thumb[..., 1].astype(np.int32) << 5)
         | thumb[..., 2]
     )
-    return colours.size >= 80
+    return int(colours.size)
 
 
 def _rgb(pix: fitz.Pixmap) -> fitz.Pixmap:
@@ -255,16 +267,7 @@ def _looks_like_photo(pix: fitz.Pixmap) -> bool:
         return False
     if not _portrait_shape(pix.width, pix.height):
         return False
-    arr = _array(pix)
-    step_y = max(1, arr.shape[0] // 48)
-    step_x = max(1, arr.shape[1] // 48)
-    thumb = arr[::step_y, ::step_x] >> 3  # 5 bits per channel
-    colours = np.unique(
-        (thumb[..., 0].astype(np.int32) << 10)
-        | (thumb[..., 1].astype(np.int32) << 5)
-        | thumb[..., 2]
-    )
-    return colours.size >= _MIN_COLOURS
+    return _count_quantized_colours(_array(pix)) >= _MIN_COLOURS
 
 
 def _array(pix: fitz.Pixmap) -> np.ndarray:

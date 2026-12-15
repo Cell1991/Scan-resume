@@ -74,29 +74,34 @@
         </div>
 
         <!-- Score Ring + Verdict + Summary + 3 Bars -->
-        <div class="d-flex flex-wrap flex-sm-nowrap align-center py-1" style="gap: 28px">
+        <div class="hero-score-row py-1">
           <div class="score-ring-wrap">
             <svg width="124" height="124" viewBox="0 0 124 124" role="img" :aria-label="`คะแนนรวม ${report.score} จาก 100`">
-              <circle cx="62" cy="62" r="52" fill="none" stroke="#e9ecf4" stroke-width="10" />
+              <!-- Soft tinted center disk -->
+              <circle cx="62" cy="62" r="45" :fill="verdictStyle.ringBg" />
+              <!-- Clean minimal track -->
+              <circle cx="62" cy="62" r="52" fill="none" stroke="#edf0f5" stroke-width="6" />
+              <!-- Crisp Progress Arc -->
               <circle
                 cx="62"
                 cy="62"
                 r="52"
                 fill="none"
-                :stroke="verdictStyle.color"
-                stroke-width="10"
+                :stroke="verdictStyle.ringColor"
+                stroke-width="6"
                 stroke-linecap="round"
                 :stroke-dasharray="ringCirc"
                 :stroke-dashoffset="ringCirc * (1 - (report.score || 0) / 100)"
+                :style="{ opacity: (report.score || 0) > 0 ? 1 : 0 }"
                 transform="rotate(-90 62 62)"
                 class="score-ring-progress"
               />
             </svg>
             <div class="score-ring-center">
-              <span class="tabular-nums font-weight-bold" style="font-size: 34px; line-height: 1; color: #14161c">
+              <span class="tabular-nums font-weight-bold" style="font-size: 32px; line-height: 1; letter-spacing: -0.025em; color: #14161c">
                 {{ report.score }}
               </span>
-              <span style="margin-top: 4px; font-size: 12px; color: #5d6270">คะแนน</span>
+              <span style="margin-top: 3px; font-size: 11px; font-weight: 500; color: #6b7280">คะแนน</span>
             </div>
           </div>
 
@@ -433,20 +438,13 @@
         </div>
       </div>
 
-      <!-- FILE PREVIEW DIALOG -->
-      <v-dialog v-model="previewOpen" max-width="920">
-        <v-card class="rounded-xl">
-          <v-card-title class="d-flex justify-space-between align-center py-3 px-5" style="border-bottom: 1px solid #eef0f3">
-            <span style="font-size: 15px; font-weight: 600">{{ filename }}</span>
-            <button type="button" class="nx-btn" style="width: 32px; height: 32px; padding: 0" @click="previewOpen = false">
-              ×
-            </button>
-          </v-card-title>
-          <v-card-text class="pa-0" style="height: 76vh">
-            <iframe v-if="fileUrl" :src="fileUrl" style="width: 100%; height: 100%; border: none" />
-          </v-card-text>
-        </v-card>
-      </v-dialog>
+      <!-- FREE-FLOATING DRAGGABLE & RESIZABLE FILE PREVIEW -->
+      <ResumePreviewWindow
+        :open="previewOpen"
+        :file-url="fileUrl || ''"
+        :filename="filename"
+        @close="previewOpen = false"
+      />
     </div>
 
     <CandidatePrintReport
@@ -463,14 +461,10 @@
 <script>
 import { recommendJobsFromText, saveScanHistory } from "@/services/api";
 import { normalizeInfoRows } from "@/utils/educationParser";
+import { buildHeroBars, buildSkillTiers, getVerdictMeta } from "@/utils/scanner";
 import CandidateInfoCard from "./CandidateInfoCard.vue";
 import CandidatePrintReport from "./CandidatePrintReport.vue";
-
-const VERDICT_STYLE = {
-  strong_match: { bg: "#e6f4ea", color: "#1e6b34", label: "แนะนำสัมภาษณ์" },
-  consider: { bg: "#eef1fb", color: "#2347c8", label: "น่าสนใจ" },
-  not_recommended: { bg: "#fff1e5", color: "#9a4a06", label: "ยังไม่ตรงเกณฑ์" },
-};
+import ResumePreviewWindow from "./ResumePreviewWindow.vue";
 
 const SENIORITY_TH = {
   Senior: "ระดับอาวุโส",
@@ -480,7 +474,7 @@ const SENIORITY_TH = {
 
 export default {
   name: "ScanResults",
-  components: { CandidateInfoCard, CandidatePrintReport },
+  components: { CandidateInfoCard, CandidatePrintReport, ResumePreviewWindow },
   props: {
     report: { type: Object, required: true },
     filename: { type: String, default: "" },
@@ -522,42 +516,13 @@ export default {
       return Boolean(p && (p.github_url || p.linkedin_url || (p.portfolio_urls && p.portfolio_urls.length > 0)));
     },
     verdictStyle() {
-      const v = this.report?.hrDecision?.verdict;
-      if (v && VERDICT_STYLE[v]) return VERDICT_STYLE[v];
-      if ((this.report?.score || 0) >= 75) return VERDICT_STYLE.strong_match;
-      if ((this.report?.score || 0) >= 55) return VERDICT_STYLE.consider;
-      return VERDICT_STYLE.not_recommended;
+      return getVerdictMeta(this.report);
     },
     heroBars() {
-      const d = this.report?.hrDecision;
-      const bars = [];
-      if (d) {
-        const mt = (d.must_have_matched?.length || 0) + (d.must_have_missing?.length || 0);
-        if (mt > 0) bars.push({ label: "ทักษะหลัก", value: Math.round((100 * d.must_have_matched.length) / mt) });
-        const nt = (d.nice_to_have_matched?.length || 0) + (d.nice_to_have_missing?.length || 0);
-        if (nt > 0) bars.push({ label: "ทักษะเสริม", value: Math.round((100 * d.nice_to_have_matched.length) / nt) });
-      }
-      const s = this.report?.softSkills;
-      if (s) {
-        const st = (s.matched?.length || 0) + (s.missing?.length || 0);
-        if (st > 0) bars.push({ label: "ทักษะการเข้าสังคม", value: Math.round((100 * s.matched.length) / st) });
-      }
-      return bars;
+      return buildHeroBars(this.report);
     },
     skillTiers() {
-      const d = this.report?.hrDecision;
-      const s = this.report?.softSkills;
-      const tiers = [];
-      if (d && ((d.must_have_matched?.length || 0) + (d.must_have_missing?.length || 0)) > 0) {
-        tiers.push({ title: "ทักษะหลัก", matched: d.must_have_matched || [], missing: d.must_have_missing || [], critical: true });
-      }
-      if (d && ((d.nice_to_have_matched?.length || 0) + (d.nice_to_have_missing?.length || 0)) > 0) {
-        tiers.push({ title: "ทักษะเสริม", matched: d.nice_to_have_matched || [], missing: d.nice_to_have_missing || [], critical: false });
-      }
-      if (s && ((s.matched?.length || 0) + (s.missing?.length || 0)) > 0) {
-        tiers.push({ title: "ทักษะการเข้าสังคม", matched: s.matched || [], missing: s.missing || [], critical: false });
-      }
-      return tiers;
+      return buildSkillTiers(this.report);
     },
     activeEvidence() {
       if (!this.selectedSkill) return null;
@@ -621,6 +586,20 @@ export default {
   gap: 20px;
 }
 
+.hero-score-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+  align-items: center;
+}
+
+@media (min-width: 560px) {
+  .hero-score-row {
+    grid-template-columns: 124px minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+
 .score-ring-wrap {
   position: relative;
   width: 124px;
@@ -629,7 +608,7 @@ export default {
 }
 
 .score-ring-progress {
-  transition: stroke-dashoffset 500ms cubic-bezier(0.16, 1, 0.3, 1), stroke 300ms ease;
+  transition: stroke-dashoffset 220ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease, opacity 180ms ease;
 }
 
 .score-ring-center {
@@ -703,6 +682,18 @@ export default {
 @media (min-width: 1200px) {
   .hero-skills-grid {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+  }
+}
+
+.overview-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 768px) {
+  .overview-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

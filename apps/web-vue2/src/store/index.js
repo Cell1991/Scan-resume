@@ -5,6 +5,7 @@ import {
   reevaluateScanReport,
   scanResume,
 } from "@/services/api";
+import { MAX_BATCH_FILES } from "@/utils/scanner";
 
 Vue.use(Vuex);
 
@@ -48,6 +49,57 @@ async function runLimited(ids, worker, limit = MAX_PARALLEL_SCANS) {
   await Promise.all(runners);
 }
 
+const SESSION_KEY = "iscan:scannerSession:v1";
+
+function loadSession() {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const entries = Array.isArray(parsed.entries)
+      ? parsed.entries.filter((e) => e && e.status === "done" && e.report)
+      : [];
+    return {
+      defaultProfileId: typeof parsed.defaultProfileId === "string" ? parsed.defaultProfileId : "",
+      selectedId: typeof parsed.selectedId === "string" ? parsed.selectedId : null,
+      entries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(state) {
+  try {
+    const persistEntries = (state.entries || []).filter((e) => e.status === "done" && e.report);
+    const payload = {
+      defaultProfileId: state.defaultProfileId || "",
+      selectedId: state.selectedId || null,
+      entries: persistEntries,
+    };
+    try {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // Fallback if photo data-URLs exceed 5MB sessionStorage quota
+      const slim = {
+        ...payload,
+        entries: persistEntries.map((e) => ({
+          ...e,
+          report: e.report && e.report.applicationForm
+            ? { ...e.report, applicationForm: { ...e.report.applicationForm, photo: null } }
+            : e.report,
+        })),
+      };
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(slim));
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+const initialSession = typeof window !== "undefined" ? loadSession() : null;
+
 const VERDICT_RANK = {
   strong_match: 3,
   consider: 2,
@@ -64,13 +116,12 @@ function entrySortKey(entry) {
   return [v, t > 0 ? m / t : 1, r.score || 0];
 }
 
-export default new Vuex.Store({
+const store = new Vuex.Store({
   state: {
     profiles: [],
-    defaultProfileId: "",
-    entries: [],
-    selectedId: null,
-    activeResultTab: "overview",
+    defaultProfileId: initialSession ? initialSession.defaultProfileId : "",
+    entries: initialSession ? initialSession.entries : [],
+    selectedId: initialSession ? initialSession.selectedId : null,
     fileError: null,
     loadingProfiles: false,
   },
@@ -123,9 +174,6 @@ export default new Vuex.Store({
     },
     SET_SELECTED_ID(state, id) {
       state.selectedId = id;
-    },
-    SET_ACTIVE_TAB(state, tabIdx) {
-      state.activeResultTab = tabIdx;
     },
     SET_FILE_ERROR(state, err) {
       state.fileError = err;
@@ -184,7 +232,7 @@ export default new Vuex.Store({
         commit("SET_FILE_ERROR", "ยังไม่มีตำแหน่งงานในระบบ กรุณาซิงก์เกณฑ์ก่อน");
         return;
       }
-      const list = Array.from(files || []).slice(0, 30);
+      const list = Array.from(files || []).slice(0, MAX_BATCH_FILES);
       const newEntries = [];
       for (const f of list) {
         const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -288,3 +336,21 @@ export default new Vuex.Store({
     },
   },
 });
+
+const PERSIST_MUTATIONS = new Set([
+  "SET_DEFAULT_PROFILE_ID",
+  "SET_SELECTED_ID",
+  "ADD_ENTRIES",
+  "UPDATE_ENTRY",
+  "REMOVE_ENTRY",
+  "CLEAR_ALL",
+  "SORT_BY_SCORE",
+]);
+
+store.subscribe((mutation, state) => {
+  if (PERSIST_MUTATIONS.has(mutation.type)) {
+    saveSession(state);
+  }
+});
+
+export default store;

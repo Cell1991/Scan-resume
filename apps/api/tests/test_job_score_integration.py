@@ -7,7 +7,6 @@ import pytest
 from app.main import app
 from app.services.company_catalog import (
     classify_job_category,
-    get_cached_uat_job_score,
     get_cached_uat_recommendations,
     is_junk_job_record,
     list_company_profiles,

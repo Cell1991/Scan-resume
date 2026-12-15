@@ -278,26 +278,6 @@ textarea {
   color: var(--color-muted);
 }
 
-/* Soften Vuetify 2 default dark outlines across History & Criteria views */
-.v-btn.v-btn--outlined {
-  border-color: rgba(0, 0, 0, 0.11) !important;
-  color: var(--color-ink-2) !important;
-}
-
-.v-btn.v-btn--outlined:hover {
-  background-color: var(--color-page) !important;
-}
-
-.v-text-field--outlined fieldset {
-  border-color: rgba(0, 0, 0, 0.12) !important;
-  border-radius: 10px !important;
-}
-
-.v-text-field--outlined.v-input--is-focused fieldset {
-  border-color: var(--color-accent) !important;
-  border-width: 1.5px !important;
-}
-
 .print-only {
   display: none;
 }

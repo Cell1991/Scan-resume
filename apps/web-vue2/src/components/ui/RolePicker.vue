@@ -196,18 +196,7 @@
 </template>
 
 <script>
-const JOB_CATEGORY_ORDER = [
-  "ไอทีและพัฒนาซอฟต์แวร์",
-  "งานขายและพัฒนาธุรกิจ",
-  "การตลาดและคอนเทนต์",
-  "บัญชีและการเงิน",
-  "บริหาร ธุรการ และ HR",
-  "วิศวกรรม ช่าง และผลิต",
-  "บริการลูกค้าและ Call Center",
-  "ออกแบบและสร้างสรรค์",
-  "การแพทย์และสุขภาพ",
-  "อื่นๆ",
-];
+import { JOB_CATEGORY_ORDER } from "@/utils/scanner";
 
 const PANEL_MAX_WIDTH = 560;
 
@@ -504,7 +493,7 @@ export default {
 
 .rp-trigger--tonal-selected {
   background: rgba(35, 71, 200, 0.08);
-  color: #14161c;
+  color: #16308f;
 }
 
 .rp-trigger--tonal-selected:hover:not(:disabled) {

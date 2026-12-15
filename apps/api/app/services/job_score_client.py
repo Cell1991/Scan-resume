@@ -184,59 +184,6 @@ async def extract_jd_entities_uat(jd_text: str) -> dict[str, Any]:
     return first
 
 
-async def recommend_jobs_uat(
-    resume_text: str,
-    limit: int = 20,
-) -> tuple[list[dict[str, Any]], int]:
-    """Call UAT /api/v1/scoring-all to rank matching jobs across the UAT catalog."""
-    cleaned = _sanitize_text(resume_text)
-    if len(cleaned) < 20:
-        return [], 0
-
-    safe_limit = max(1, min(1500, int(limit)))
-    data = await _post_uat_json(
-        "/api/v1/scoring-all",
-        params={"page": 1, "row": safe_limit},
-        payload={
-            "text": cleaned,
-            "account_id": _opaque_id("cand", cleaned),
-        },
-        timeout_override=35.0 if safe_limit > 50 else None,
-    )
-    payload = data.get("data")
-    if not isinstance(payload, dict):
-        return [], 0
-
-    total = int(payload.get("total") or 0)
-    raw_results = payload.get("results")
-    if not isinstance(raw_results, list):
-        return [], total
-
-    normalized: list[dict[str, Any]] = []
-    for row in raw_results[:safe_limit]:
-        if not isinstance(row, dict):
-            continue
-        summary = row.get("Score Summary") or {}
-        details_raw = row.get("Score Details") or {}
-        details = {
-            str(k): float(v)
-            for k, v in details_raw.items()
-            if isinstance(v, (int, float))
-        } if isinstance(details_raw, dict) else {}
-
-        normalized.append(
-            {
-                "job_id": str(row.get("Job ID") or ""),
-                "position": str(row.get("Position") or "").strip(),
-                "final_score": round(float(summary.get("final_score") or 0.0), 1),
-                "total_score": float(summary.get("total_score") or 0.0),
-                "full_score": float(summary.get("full_score") or 0.0),
-                "score_details": details,
-            }
-        )
-    return [r for r in normalized if r["position"]], total
-
-
 async def fetch_all_uat_jobs_readonly() -> list[dict[str, Any]]:
     """Read-only snapshot of all real jobs in UAT catalog using one fixed sync account.
 

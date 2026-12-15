@@ -19,28 +19,7 @@
               style="display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 2px solid #14161c; padding-bottom: 10px; margin-bottom: 16px"
             >
               <div style="display: flex; align-items: center; gap: 10px">
-                <svg viewBox="0 0 64 64" width="30" height="30" fill="none" style="flex-shrink: 0" aria-hidden="true">
-                  <ellipse cx="26.5" cy="55" rx="1.8" ry="1.15" transform="rotate(-14 26.5 55)" fill="#38A822" />
-                  <ellipse cx="20.5" cy="50.5" rx="2.05" ry="1.45" transform="rotate(-24 20.5 50.5)" fill="#38A822" />
-                  <ellipse cx="15.2" cy="44.2" rx="2.35" ry="1.85" transform="rotate(-30 15.2 44.2)" fill="#48B824" />
-                  <ellipse cx="11.8" cy="36.5" rx="2.65" ry="2.25" transform="rotate(-18 11.8 36.5)" fill="#48B824" />
-                  <ellipse cx="11.2" cy="28" rx="2.95" ry="2.65" transform="rotate(-6 11.2 28)" fill="#5FD02D" />
-                  <ellipse cx="13.8" cy="19.5" rx="3.25" ry="3.05" transform="rotate(10 13.8 19.5)" fill="#5FD02D" />
-                  <ellipse cx="34.5" cy="57" rx="1.8" ry="1.15" transform="rotate(-10 34.5 57)" fill="#38A822" />
-                  <ellipse cx="29" cy="53" rx="2.1" ry="1.5" transform="rotate(-18 29 53)" fill="#38A822" />
-                  <ellipse cx="24" cy="47.2" rx="2.45" ry="1.95" transform="rotate(-22 24 47.2)" fill="#48B824" />
-                  <ellipse cx="20.8" cy="39.8" rx="2.8" ry="2.4" transform="rotate(-12 20.8 39.8)" fill="#48B824" />
-                  <ellipse cx="20" cy="31.5" rx="3.15" ry="2.85" transform="rotate(-2 20 31.5)" fill="#5FD02D" />
-                  <ellipse cx="21.8" cy="22.5" rx="3.5" ry="3.25" transform="rotate(10 21.8 22.5)" fill="#5FD02D" />
-                  <ellipse cx="26.5" cy="13.5" rx="3.9" ry="3.65" transform="rotate(20 26.5 13.5)" fill="#5FD02D" />
-                  <path
-                    d="M36 21H33.5C31.84 21 30.5 22.34 30.5 24V27M50 21H52.5C54.16 21 55.5 22.34 55.5 24V27M36 45H33.5C31.84 45 30.5 43.66 30.5 42V39M50 45H52.5C54.16 45 55.5 43.66 55.5 42V39"
-                    stroke="#5A6068"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                  />
-                  <rect x="28.5" y="31.8" width="29" height="2.5" rx="1.25" fill="#48B824" />
-                </svg>
+                <BrandLogo :size="30" variant="print" />
                 <div>
                   <div style="font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #5d6270; text-transform: uppercase">
                     <span style="color: #38A822">i</span>Scan · Candidate Assessment Report
@@ -146,7 +125,7 @@
 
             <!-- 2. SKILLS ASSESSMENT MATRIX -->
             <section v-if="skillRows.length > 0" class="print-avoid-break" style="margin-bottom: 18px">
-              <h3 style="margin: 0 0 8px; border-left: 3px solid #14161c; padding-left: 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
+              <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
                 1. ผลการประเมินทักษะเทียบกับเกณฑ์ตำแหน่ง
               </h3>
               <table style="width: 100%; border-collapse: collapse; font-size: 11px">
@@ -159,8 +138,8 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="sr in skillRows" :key="sr.label" style="border-bottom: 1px solid #eef0f3">
-                    <td style="padding: 6px 10px; font-weight: 600; color: #14161c; vertical-align: top">{{ sr.label }}</td>
+                  <tr v-for="sr in skillRows" :key="sr.title" style="border-bottom: 1px solid #eef0f3">
+                    <td style="padding: 6px 10px; font-weight: 600; color: #14161c; vertical-align: top">{{ sr.title }}</td>
                     <td style="padding: 6px 10px; color: #1e6b34; font-weight: 500; vertical-align: top">
                       {{ sr.matched.length ? sr.matched.join(", ") : "—" }}
                     </td>
@@ -179,7 +158,7 @@
 
             <!-- 3. CANDIDATE PERSONAL & APPLICATION DETAILS -->
             <section v-if="profileRows.length > 0" class="print-avoid-break" style="margin-bottom: 14px">
-              <h3 style="margin: 0 0 8px; border-left: 3px solid #14161c; padding-left: 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
+              <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
                 2. ข้อมูลผู้สมัครและรายละเอียดการสมัครงาน
               </h3>
               <div style="display: grid; grid-template-columns: repeat(2, 1fr); column-gap: 28px; font-size: 11px">
@@ -209,7 +188,7 @@
 
               <!-- 4. EDUCATION & WORK HISTORY -->
               <section v-if="eduList.length || jobs.length" class="print-avoid-break" style="margin-bottom: 18px">
-                <h3 style="margin: 0 0 8px; border-left: 3px solid #14161c; padding-left: 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
+                <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
                   3. ประวัติการศึกษาและประวัติการทำงาน
                 </h3>
 
@@ -260,7 +239,7 @@
 
               <!-- 5. HR STRENGTHS & CONCERNS -->
               <section v-if="strengths.length || redFlags.length" class="print-avoid-break" style="margin-bottom: 18px">
-                <h3 style="margin: 0 0 8px; border-left: 3px solid #14161c; padding-left: 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
+                <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
                   4. สรุปจุดแข็งและข้อสังเกตประกอบการพิจารณา
                 </h3>
                 <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; font-size: 11px">
@@ -283,7 +262,7 @@
 
               <!-- 6. INTERVIEW GUIDE -->
               <section v-if="questions.length" class="print-avoid-break" style="margin-bottom: 14px">
-                <h3 style="margin: 0 0 8px; border-left: 3px solid #14161c; padding-left: 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
+                <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #14161c">
                   5. แนวทางคำถามสัมภาษณ์แนะนำ
                 </h3>
                 <table style="width: 100%; border-collapse: collapse; font-size: 11px">
@@ -317,20 +296,17 @@
 </template>
 
 <script>
+import BrandLogo from "@/components/ui/BrandLogo.vue";
 import {
   educationRows,
   mergeCandidateRows,
   periodText,
 } from "@/utils/educationParser";
-
-const VERDICT_MAP = {
-  strong_match: { accent: "#1e6b34", bg: "#e6f4ea", borderHex: "#b7dfc2", label: "แนะนำสัมภาษณ์" },
-  consider: { accent: "#2347c8", bg: "#eef1fb", borderHex: "#c7d2f5", label: "น่าสนใจ" },
-  not_recommended: { accent: "#9a4a06", bg: "#fff1e5", borderHex: "#f3cfa9", label: "ยังไม่ตรงเกณฑ์" },
-};
+import { buildHeroBars, buildSkillTiers, getVerdictMeta } from "@/utils/scanner";
 
 export default {
   name: "CandidatePrintReport",
+  components: { BrandLogo },
   props: {
     report: { type: Object, required: true },
     candidateName: { type: String, default: "ผู้สมัคร" },
@@ -341,11 +317,7 @@ export default {
   },
   computed: {
     verdict() {
-      const v = this.report?.hrDecision?.verdict;
-      if (v && VERDICT_MAP[v]) return VERDICT_MAP[v];
-      if ((this.report?.score || 0) >= 75) return VERDICT_MAP.strong_match;
-      if ((this.report?.score || 0) >= 55) return VERDICT_MAP.consider;
-      return VERDICT_MAP.not_recommended;
+      return getVerdictMeta(this.report);
     },
     todayThai() {
       return new Intl.DateTimeFormat("th-TH", {
@@ -367,26 +339,7 @@ export default {
       return out;
     },
     heroBars() {
-      const d = this.report?.hrDecision;
-      const s = this.report?.softSkills;
-      const h = this.report?.hardSkills;
-      const bars = [];
-      const mustTotal = d ? (d.must_have_matched?.length || 0) + (d.must_have_missing?.length || 0) : 0;
-      if (mustTotal > 0) {
-        bars.push({ label: "ทักษะหลัก", value: Math.round((100 * d.must_have_matched.length) / mustTotal) });
-      } else if (h) {
-        const ht = (h.matched?.length || 0) + (h.missing?.length || 0);
-        if (ht > 0) bars.push({ label: "ทักษะหลัก", value: Math.round((100 * h.matched.length) / ht) });
-      }
-      const niceTotal = d ? (d.nice_to_have_matched?.length || 0) + (d.nice_to_have_missing?.length || 0) : 0;
-      if (niceTotal > 0) {
-        bars.push({ label: "ทักษะเสริม", value: Math.round((100 * d.nice_to_have_matched.length) / niceTotal) });
-      }
-      if (s) {
-        const st = (s.matched?.length || 0) + (s.missing?.length || 0);
-        if (st > 0) bars.push({ label: "ทักษะการเข้าสังคม", value: Math.round((100 * s.matched.length) / st) });
-      }
-      return bars;
+      return buildHeroBars(this.report, { includeHardFallback: true });
     },
     profileRows() {
       return mergeCandidateRows(this.cleanInfo, this.report?.applicationForm).filter(
@@ -423,34 +376,7 @@ export default {
       );
     },
     skillRows() {
-      const d = this.report?.hrDecision;
-      const s = this.report?.softSkills;
-      const out = [];
-      if (d && (d.must_have_matched?.length || d.must_have_missing?.length)) {
-        out.push({
-          label: "ทักษะหลักที่ต้องมี",
-          matched: d.must_have_matched || [],
-          missing: d.must_have_missing || [],
-          critical: true,
-        });
-      }
-      if (d && (d.nice_to_have_matched?.length || d.nice_to_have_missing?.length)) {
-        out.push({
-          label: "ทักษะเสริม",
-          matched: d.nice_to_have_matched || [],
-          missing: d.nice_to_have_missing || [],
-          critical: false,
-        });
-      }
-      if (s && (s.matched?.length || s.missing?.length)) {
-        out.push({
-          label: "ทักษะการเข้าสังคม",
-          matched: s.matched || [],
-          missing: s.missing || [],
-          critical: false,
-        });
-      }
-      return out;
+      return buildSkillTiers(this.report, { mustHaveLabel: "ทักษะหลักที่ต้องมี" });
     },
   },
   methods: {

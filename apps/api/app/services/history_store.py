@@ -50,9 +50,17 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+_API_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_db_path(raw: str) -> Path:
+    path = Path(raw)
+    return path if path.is_absolute() else _API_ROOT / path
+
+
 @contextmanager
 def _get_conn(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
-    resolved = Path(db_path or get_settings().history_db_path)
+    resolved = _resolve_db_path(db_path or get_settings().history_db_path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(resolved), check_same_thread=False)
     conn.row_factory = sqlite3.Row

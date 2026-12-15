@@ -64,25 +64,62 @@
 
         <div v-else class="d-flex flex-column" style="gap: 8px; max-height: 64vh; overflow-y: auto; padding: 2px">
           <div
-            v-for="item in items"
+            v-for="(item, idx) in items"
             :key="item.id"
+            role="button"
+            tabindex="0"
             class="hist-row"
-            :class="{ 'hist-row--active': selectedId === item.id }"
-            @click="openDetail(item.id)"
+            :class="{ 'hist-row--active': isHighlighted(item.id) }"
+            @click="handleCardClick($event, item.id)"
+            @keydown.enter.prevent="selectSingle(item.id)"
           >
             <div class="d-flex justify-space-between align-center mb-1" style="gap: 8px">
-              <span
-                class="font-weight-bold text-truncate"
-                :style="{ fontSize: '14px', color: selectedId === item.id ? '#16308f' : '#14161c' }"
-              >
-                {{ item.candidate_name }}
-              </span>
-              <span
-                class="hist-score tabular-nums"
-                :style="scorePillStyle(item.score, selectedId === item.id)"
-              >
-                {{ item.score }}
-              </span>
+              <div class="d-flex align-center flex-grow-1" style="gap: 8px; min-width: 0">
+                <button
+                  v-if="items.length >= 2"
+                  type="button"
+                  class="rank-badge"
+                  :class="{
+                    'rank-badge--multi': isMultiChecked(item.id),
+                    'rank-badge--active': !isMultiChecked(item.id) && isHighlighted(item.id),
+                  }"
+                  :aria-label="`เลือก ${item.candidate_name}`"
+                  :aria-pressed="isMultiChecked(item.id) ? 'true' : 'false'"
+                  title="คลิกเพื่อเลือกหลายรายการ"
+                  @click.stop.prevent="handleBadgeClick($event, item.id)"
+                >
+                  {{ idx + 1 }}
+                </button>
+                <span
+                  class="font-weight-bold text-truncate"
+                  :style="{ fontSize: '14px', color: isHighlighted(item.id) ? '#16308f' : '#14161c' }"
+                >
+                  {{ item.candidate_name }}
+                </span>
+              </div>
+              <div class="d-flex align-center flex-shrink-0" style="gap: 6px">
+                <span
+                  class="hist-score tabular-nums"
+                  :style="scorePillStyle(item.score, isHighlighted(item.id))"
+                >
+                  {{ item.score }}
+                </span>
+                <button
+                  type="button"
+                  class="hist-remove-btn"
+                  :aria-label="
+                    isMultiChecked(item.id) && activeMultiIds.length >= 2
+                      ? `ลบที่เลือก ${activeMultiIds.length} รายการ`
+                      : `ลบ ${item.candidate_name}`
+                  "
+                  @click.stop="removeItemOrSelected(item.id)"
+                >
+                  <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
             </div>
             <div class="d-flex align-center" style="gap: 6px; font-size: 12px">
               <span class="text-truncate" style="font-weight: 500; color: #2347c8">
@@ -150,11 +187,22 @@
         </div>
       </section>
     </div>
+
+    <ConfirmDialog
+      :open="confirmState.open"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :highlight="confirmState.highlight"
+      :confirm-text="confirmState.confirmText"
+      @cancel="confirmState.open = false"
+      @confirm="executeConfirm"
+    />
   </div>
 </template>
 
 <script>
 import ScanResults from "@/components/scanner/ScanResults.vue";
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import CustomSelect from "@/components/ui/CustomSelect.vue";
 import {
   deleteScanHistory,
@@ -162,6 +210,13 @@ import {
   listScanHistory,
   updateScanHistory,
 } from "@/services/api";
+import {
+  computeRangeIds,
+  computeToggleIds,
+  isEditableTarget,
+  isSelectAllShortcut,
+} from "@/utils/multiSelect";
+import { scorePillStyle } from "@/utils/scanner";
 
 const STATUS_META = {
   new: { label: "รอตรวจ", color: "#5d6270" },
@@ -170,9 +225,16 @@ const STATUS_META = {
   rejected: { label: "ไม่ผ่าน", color: "#b42318" },
 };
 
+const PIPELINE_OPTIONS = [
+  { value: "new", label: "รอตรวจ" },
+  { value: "shortlisted", label: "คัดเลือกแล้ว" },
+  { value: "interview", label: "นัดสัมภาษณ์" },
+  { value: "rejected", label: "ไม่ผ่าน" },
+];
+
 export default {
   name: "HistoryView",
-  components: { ScanResults, CustomSelect },
+  components: { ScanResults, ConfirmDialog, CustomSelect },
   data() {
     return {
       query: "",
@@ -181,26 +243,39 @@ export default {
       loading: false,
       selectedId: null,
       detail: null,
+      multiSelectedIds: [],
+      lastAnchorId: null,
       timer: null,
-      statusFilters: [
-        { value: "", label: "ทุกสถานะ" },
-        { value: "new", label: "รอตรวจ" },
-        { value: "shortlisted", label: "คัดเลือกแล้ว" },
-        { value: "interview", label: "นัดสัมภาษณ์" },
-        { value: "rejected", label: "ไม่ผ่าน" },
-      ],
-      pipelineOptions: [
-        { value: "new", label: "รอตรวจ" },
-        { value: "shortlisted", label: "คัดเลือกแล้ว" },
-        { value: "interview", label: "นัดสัมภาษณ์" },
-        { value: "rejected", label: "ไม่ผ่าน" },
-      ],
+      confirmState: {
+        open: false,
+        title: "",
+        message: "",
+        highlight: "",
+        confirmText: "ยืนยันลบ",
+        onConfirm: null,
+      },
+      statusFilters: [{ value: "", label: "ทุกสถานะ" }, ...PIPELINE_OPTIONS],
+      pipelineOptions: PIPELINE_OPTIONS,
     };
+  },
+  computed: {
+    activeMultiIds() {
+      const ids = new Set(this.items.map((it) => it.id));
+      return this.multiSelectedIds.filter((id) => ids.has(id));
+    },
   },
   created() {
     this.loadList();
   },
+  mounted() {
+    document.addEventListener("keydown", this.onGlobalKeyDown, true);
+  },
+  beforeDestroy() {
+    clearTimeout(this.timer);
+    document.removeEventListener("keydown", this.onGlobalKeyDown, true);
+  },
   methods: {
+    scorePillStyle,
     async loadList() {
       this.loading = true;
       try {
@@ -220,42 +295,134 @@ export default {
       this.statusFilter = val;
       this.loadList();
     },
+    isMultiChecked(id) {
+      return this.activeMultiIds.includes(id);
+    },
+    isHighlighted(id) {
+      if (this.isMultiChecked(id)) return true;
+      return this.activeMultiIds.length === 0 && this.selectedId === id;
+    },
+    selectSingle(id) {
+      this.multiSelectedIds = [];
+      this.lastAnchorId = id;
+      this.openDetail(id);
+    },
+    selectRange(targetId) {
+      const anchor = this.lastAnchorId || this.selectedId || this.items[0]?.id;
+      const range = computeRangeIds(
+        this.items.map((it) => it.id),
+        anchor,
+        targetId
+      );
+      if (!range) return false;
+      this.multiSelectedIds = range;
+      this.openDetail(targetId);
+      return true;
+    },
+    toggleMulti(id) {
+      this.multiSelectedIds = computeToggleIds(this.activeMultiIds, id, this.selectedId, true);
+      this.lastAnchorId = id;
+      this.openDetail(id);
+    },
+    handleBadgeClick(e, id) {
+      if (e.shiftKey && this.selectRange(id)) return;
+      this.multiSelectedIds = computeToggleIds(this.activeMultiIds, id, this.selectedId, false);
+      this.lastAnchorId = id;
+      this.openDetail(id);
+    },
+    handleCardClick(e, id) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        this.toggleMulti(id);
+        return;
+      }
+      if (e.shiftKey) {
+        e.preventDefault();
+        if (this.selectRange(id)) return;
+      }
+      this.selectSingle(id);
+    },
+    onGlobalKeyDown(e) {
+      if (this.items.length < 1) return;
+      if (e.key === "Escape" && this.activeMultiIds.length > 0) {
+        this.multiSelectedIds = [];
+        return;
+      }
+      if (isSelectAllShortcut(e) && this.items.length >= 2 && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.getSelection) window.getSelection().removeAllRanges();
+        this.multiSelectedIds =
+          this.activeMultiIds.length === this.items.length ? [] : this.items.map((it) => it.id);
+      }
+    },
     async openDetail(id) {
       this.selectedId = id;
       this.detail = await getScanHistoryDetail(id);
     },
     async saveMeta() {
       if (!this.detail) return;
-      await updateScanHistory(this.detail.id, {
-        status: this.detail.status,
-        notes: this.detail.notes,
-      });
+      const targets =
+        this.activeMultiIds.length >= 2 && this.activeMultiIds.includes(this.detail.id)
+          ? this.activeMultiIds
+          : [this.detail.id];
+      await Promise.all(
+        targets.map((id) =>
+          updateScanHistory(id, {
+            status: this.detail.status,
+            notes: id === this.detail.id ? this.detail.notes : undefined,
+          })
+        )
+      );
       await this.loadList();
+    },
+    async deleteIds(ids) {
+      if (!ids.length) return;
+      await Promise.all(ids.map((id) => deleteScanHistory(id)));
+      const delSet = new Set(ids);
+      this.multiSelectedIds = this.multiSelectedIds.filter((id) => !delSet.has(id));
+      if (this.detail && delSet.has(this.detail.id)) {
+        this.detail = null;
+        this.selectedId = null;
+      }
+      await this.loadList();
+    },
+    executeConfirm() {
+      const fn = this.confirmState.onConfirm;
+      this.confirmState.open = false;
+      this.confirmState.onConfirm = null;
+      if (typeof fn === "function") fn();
+    },
+    confirmDeleteIds(ids) {
+      if (!ids.length) return;
+      const count = ids.length;
+      const firstItem = this.items.find((it) => it.id === ids[0]);
+      const name = count === 1 && firstItem ? firstItem.candidate_name : "";
+      const msg = name
+        ? `คุณต้องการลบประวัติของ ${name} 1 รายการ ถาวรใช่หรือไม่?`
+        : `คุณต้องการลบประวัติผู้สมัครที่เลือกทั้งหมด ${count} รายการ ถาวรใช่หรือไม่?`;
+      this.confirmState = {
+        open: true,
+        title: "ยืนยันการลบประวัติ",
+        message: msg,
+        highlight: name,
+        confirmText: `ลบ ${count} รายการ`,
+        onConfirm: () => this.deleteIds(ids),
+      };
+    },
+    async removeItemOrSelected(id) {
+      if (this.activeMultiIds.length >= 2 && this.activeMultiIds.includes(id)) {
+        this.confirmDeleteIds([...this.activeMultiIds]);
+      } else {
+        this.confirmDeleteIds([id]);
+      }
     },
     async removeCurrent() {
       if (!this.detail) return;
-      await deleteScanHistory(this.detail.id);
-      this.detail = null;
-      this.selectedId = null;
-      await this.loadList();
+      await this.removeItemOrSelected(this.detail.id);
     },
     statusMeta(status) {
       return STATUS_META[status] || STATUS_META.new;
-    },
-    scorePillStyle(score, selected) {
-      if (score >= 75) {
-        return selected
-          ? { background: "#1e6b34", color: "#ffffff" }
-          : { background: "#e6f4ea", color: "#1e6b34" };
-      }
-      if (score >= 55) {
-        return selected
-          ? { background: "#2347c8", color: "#ffffff" }
-          : { background: "#eef1fb", color: "#2347c8" };
-      }
-      return selected
-        ? { background: "#9a4a06", color: "#ffffff" }
-        : { background: "#fff1e5", color: "#9a4a06" };
     },
     formatDate(iso) {
       try {
@@ -320,39 +487,67 @@ export default {
   line-height: 1;
   cursor: pointer;
 }
-.filter-pill {
-  padding: 5px 11px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: #f4f5f7;
-  color: #3a3f4b;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-.filter-pill:hover {
-  background: #eaecf1;
-}
-.filter-pill--active {
-  background: #2347c8;
-  color: #ffffff;
-  font-weight: 600;
-}
 .hist-row {
   padding: 12px;
   border-radius: 12px;
-  background: #fafbfd;
-  border: 1px solid #eef0f3;
+  background: #f8f9fb;
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  user-select: none;
+  transition: background-color 150ms ease;
 }
 .hist-row:hover {
-  background: #f4f5f7;
+  background: #f1f3f7;
 }
 .hist-row--active {
-  background: #eef1fb;
-  border-color: rgba(35, 71, 200, 0.3);
+  background: #eef2ff !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+.rank-badge {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.05);
+  color: #5d6270;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.rank-badge:hover {
+  background: rgba(35, 71, 200, 0.15);
+  color: #16308f;
+}
+.rank-badge--active {
+  background: rgba(35, 71, 200, 0.15);
+  color: #16308f;
+}
+.rank-badge--multi {
+  background: #2347c8 !important;
+  color: #ffffff !important;
+}
+.hist-remove-btn {
+  display: flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #5d6270;
+  cursor: pointer;
+}
+.hist-remove-btn:hover {
+  background: #fdecec;
+  color: #b42318;
 }
 .hist-score {
   flex-shrink: 0;

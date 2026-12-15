@@ -221,7 +221,7 @@
           ref="fileInput"
           type="file"
           multiple
-          accept=".pdf,.docx,.png,.jpg,.jpeg,.webp"
+          :accept="acceptedFileAttr"
           style="display: none"
           @change="onFilePick"
         />
@@ -267,27 +267,60 @@
           :job-title="selectedEntry.jobTitle"
           :file-url="previewUrl"
           :initial-save-status="selectedEntry.saveStatus"
-          @saved="(s) => (selectedEntry.saveStatus = s)"
+          @saved="(s) => $store.commit('UPDATE_ENTRY', { id: selectedEntry.id, patch: { saveStatus: s } })"
           @select-recommended-job="onSelectRecommendedJob"
         />
       </section>
     </div>
+
+    <ConfirmDialog
+      :open="confirmState.open"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :highlight="confirmState.highlight"
+      :confirm-text="confirmState.confirmText"
+      @cancel="confirmState.open = false"
+      @confirm="executeConfirm"
+    />
   </div>
 </template>
 
 <script>
 import { mapGetters, mapState } from "vuex";
 import ScanResults from "@/components/scanner/ScanResults.vue";
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import RolePicker from "@/components/ui/RolePicker.vue";
+import {
+  computeRangeIds,
+  computeToggleIds,
+  isEditableTarget,
+  isSelectAllShortcut,
+} from "@/utils/multiSelect";
+import {
+  ACCEPTED_FILE_ATTR,
+  candidateDisplayName,
+  formatBytes,
+  profileOptions as toProfileOptions,
+  scorePillStyle,
+} from "@/utils/scanner";
 
 export default {
   name: "ScannerView",
-  components: { ScanResults, RolePicker },
+  components: { ScanResults, ConfirmDialog, RolePicker },
   data() {
     return {
+      acceptedFileAttr: ACCEPTED_FILE_ATTR,
       dragging: false,
       multiSelectedIds: [],
       lastAnchorId: null,
+      confirmState: {
+        open: false,
+        title: "",
+        message: "",
+        highlight: "",
+        confirmText: "ยืนยันลบ",
+        onConfirm: null,
+      },
     };
   },
   computed: {
@@ -297,11 +330,7 @@ export default {
       return this.$store.state.defaultProfileId || "";
     },
     profileOptions() {
-      return this.profiles.map((p) => ({
-        value: p.id,
-        label: p.jobTitle,
-        category: p.category || "อื่นๆ",
-      }));
+      return toProfileOptions(this.profiles);
     },
     hasMultipleDone() {
       return this.entries.filter((e) => e.status === "done" && e.report).length >= 2;
@@ -322,19 +351,15 @@ export default {
     document.removeEventListener("keydown", this.onGlobalKeyDown, true);
   },
   methods: {
+    displayName: candidateDisplayName,
+    formatBytes,
+    scorePillStyle,
     isMultiChecked(id) {
       return this.activeMultiIds.includes(id);
     },
     isHighlighted(id) {
       if (this.isMultiChecked(id)) return true;
       return this.activeMultiIds.length === 0 && this.selectedEntry && this.selectedEntry.id === id;
-    },
-    displayName(entry) {
-      if (entry.report && Array.isArray(entry.report.info)) {
-        const row = entry.report.info.find((r) => r.label === "ชื่อผู้สมัคร");
-        if (row && row.value && row.value !== "ไม่พบในส่วนหัว") return row.value;
-      }
-      return entry.name;
     },
     mustMatched(entry) {
       return entry.report?.hrDecision?.must_have_matched?.length || 0;
@@ -350,40 +375,29 @@ export default {
       );
       return byTitle ? byTitle.id : this.defaultProfileId;
     },
-    formatBytes(b) {
-      return b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
-    },
-    scorePillStyle(score, active) {
-      if (score >= 75) return active ? "background:#1e6b34;color:#ffffff" : "background:#e6f4ea;color:#1e6b34";
-      if (score >= 55) return active ? "background:#2347c8;color:#ffffff" : "background:#eef1fb;color:#2347c8";
-      return active ? "background:#9a4a06;color:#ffffff" : "background:#fff1e5;color:#9a4a06";
-    },
     selectSingle(entryId) {
       if (this.activeMultiIds.length > 0) this.multiSelectedIds = [];
       this.lastAnchorId = entryId;
       this.$store.commit("SET_SELECTED_ID", entryId);
     },
     toggleMultiSelect(entryId) {
-      const clean = [...this.activeMultiIds];
-      if (clean.includes(entryId)) {
-        this.multiSelectedIds = clean.filter((id) => id !== entryId);
-      } else if (clean.length === 0 && this.selectedEntry && this.selectedEntry.id !== entryId) {
-        this.multiSelectedIds = [this.selectedEntry.id, entryId];
-      } else {
-        this.multiSelectedIds = [...clean, entryId];
-      }
+      this.multiSelectedIds = computeToggleIds(
+        this.activeMultiIds,
+        entryId,
+        this.selectedEntry?.id
+      );
       this.lastAnchorId = entryId;
       this.$store.commit("SET_SELECTED_ID", entryId);
     },
     selectContiguousRange(targetId) {
-      const anchor = this.lastAnchorId || (this.selectedEntry && this.selectedEntry.id);
-      if (!anchor) return false;
-      const i1 = this.entries.findIndex((e) => e.id === anchor);
-      const i2 = this.entries.findIndex((e) => e.id === targetId);
-      if (i1 === -1 || i2 === -1) return false;
-      const start = Math.min(i1, i2);
-      const end = Math.max(i1, i2);
-      this.multiSelectedIds = this.entries.slice(start, end + 1).map((e) => e.id);
+      const anchor = this.lastAnchorId || this.selectedEntry?.id;
+      const range = computeRangeIds(
+        this.entries.map((e) => e.id),
+        anchor,
+        targetId
+      );
+      if (!range) return false;
+      this.multiSelectedIds = range;
       this.$store.commit("SET_SELECTED_ID", targetId);
       return true;
     },
@@ -404,27 +418,67 @@ export default {
       this.selectSingle(entryId);
     },
     onGlobalKeyDown(e) {
-      const tag = (e.target && e.target.tagName) || "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyA" || e.key.toLowerCase() === "a" || e.key === "ฟ")) {
-        if (this.entries.length >= 2) {
-          e.preventDefault();
-          if (this.activeMultiIds.length === this.entries.length) {
-            this.multiSelectedIds = [];
-          } else {
-            this.multiSelectedIds = this.entries.map((item) => item.id);
-            this.lastAnchorId = this.entries[0].id;
-          }
+      if (isEditableTarget(e.target)) return;
+      if (e.key === "Escape" && this.activeMultiIds.length > 0) {
+        this.multiSelectedIds = [];
+        return;
+      }
+      if (isSelectAllShortcut(e) && this.entries.length >= 2) {
+        e.preventDefault();
+        if (this.activeMultiIds.length === this.entries.length) {
+          this.multiSelectedIds = [];
+        } else {
+          this.multiSelectedIds = this.entries.map((item) => item.id);
+          this.lastAnchorId = this.entries[0].id;
         }
       }
     },
+    executeConfirm() {
+      const fn = this.confirmState.onConfirm;
+      this.confirmState.open = false;
+      this.confirmState.onConfirm = null;
+      if (typeof fn === "function") fn();
+    },
     clearAll() {
-      this.multiSelectedIds = [];
-      this.$store.commit("CLEAR_ALL");
+      const count = this.entries.length;
+      if (!count) return;
+      this.confirmState = {
+        open: true,
+        title: "ยืนยันการล้างรายการทั้งหมด",
+        message: `คุณต้องการลบรายการเรซูเม่ทั้งหมด ${count} รายการ ใช่หรือไม่?`,
+        highlight: "",
+        confirmText: `ลบทั้งหมด ${count} รายการ`,
+        onConfirm: () => {
+          this.multiSelectedIds = [];
+          this.$store.commit("CLEAR_ALL");
+        },
+      };
     },
     removeEntry(id) {
-      this.multiSelectedIds = this.multiSelectedIds.filter((x) => x !== id);
-      this.$store.commit("REMOVE_ENTRY", id);
+      const targets =
+        this.isMultiChecked(id) && this.activeMultiIds.length >= 2
+          ? [...this.activeMultiIds]
+          : [id];
+      const count = targets.length;
+      const firstEntry = this.entries.find((e) => e.id === targets[0]);
+      const name = count === 1 && firstEntry ? this.displayName(firstEntry) : "";
+      const msg = name
+        ? `คุณต้องการลบ ${name} 1 รายการ ออกจากรายการใช่หรือไม่?`
+        : `คุณต้องการลบรายการที่เลือกทั้งหมด ${count} รายการ ใช่หรือไม่?`;
+      this.confirmState = {
+        open: true,
+        title: "ยืนยันการลบรายการ",
+        message: msg,
+        highlight: name,
+        confirmText: `ลบ ${count} รายการ`,
+        onConfirm: () => {
+          const delSet = new Set(targets);
+          this.multiSelectedIds = this.multiSelectedIds.filter((x) => !delSet.has(x));
+          for (const tid of targets) {
+            this.$store.commit("REMOVE_ENTRY", tid);
+          }
+        },
+      };
     },
     onFilePick(e) {
       const files = e.target.files ? Array.from(e.target.files) : [];
@@ -443,9 +497,10 @@ export default {
       const prof = this.profiles.find((p) => p.id === pid);
       if (!prof) return;
       if (this.isMultiChecked(entryId) && this.activeMultiIds.length >= 2) {
-        for (const id of this.activeMultiIds) {
-          await this.$store.dispatch("setEntryCriteria", { entryId: id, profile: prof });
-        }
+        await this.$store.dispatch("setMultipleEntriesCriteria", {
+          entryIds: this.activeMultiIds,
+          profile: prof,
+        });
       } else {
         await this.$store.dispatch("setEntryCriteria", { entryId, profile: prof });
       }
@@ -519,21 +574,21 @@ export default {
   gap: 8px;
   padding: 12px;
   border-radius: 12px;
-  background: rgba(244, 245, 247, 0.45);
-  border: 1px solid rgba(0, 0, 0, 0.05);
+  background: #f8f9fb;
+  border: 1px solid transparent;
   cursor: pointer;
   user-select: none;
-  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease;
 }
 
 .cand-card:hover {
-  background: rgba(244, 245, 247, 0.85);
+  background: #f1f3f7;
 }
 
 .cand-card--active {
-  background: #edf2ff !important;
-  border-color: rgba(35, 71, 200, 0.42) !important;
-  box-shadow: 0 2px 10px rgba(35, 71, 200, 0.08);
+  background: #eef2ff !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
 }
 
 .rank-badge {

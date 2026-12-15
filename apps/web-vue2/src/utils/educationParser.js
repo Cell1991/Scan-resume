@@ -5,8 +5,6 @@ const EDU_YEAR_RANGE_RE =
 const UNI_PAREN_RE = /\s*\([^)]*\)\s*/g;
 const TH_ADMIN_START = /(?:ตำบล|แขวง|อำเภอ|เขต|จังหวัด|(?<![\u0e00-\u0e7f])[ตอจ]\.)/;
 
-export const PLACEHOLDERS = new Set(["ไม่พบ", "ไม่ระบุ", "ไม่พบในส่วนหัว", "—", ""]);
-
 export function streetOf(addr) {
   if (!addr) return null;
   if (addr.street !== undefined) return addr.street;

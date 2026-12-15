@@ -7,10 +7,10 @@
 ```text
 Scan-resume/
 ├── apps/
-│   ├── web-vue2/     # Vue 2 + Vuetify 2 + Vite (Frontend :3000)
+│   ├── web-vue2/     # Vue 2 + Vuetify 2 + Tailwind + Vite (Frontend :3000)
 │   ├── gateway/      # Express + Mongoose MongoDB (API Gateway :4000)
 │   └── api/          # Python FastAPI (OCR / PDF / Photo Extraction / AI Worker :8000)
-├── data/             # Local SQLite company catalog (company_catalog.db)
+│       └── data/     # Local SQLite company catalog & scan store (gitignored)
 ├── scripts/
 │   └── dev-all.mjs   # Single-command dev runner for all 3 services
 ├── package.json

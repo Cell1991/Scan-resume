@@ -2,6 +2,7 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import { ScanHistory } from "../models/ScanHistory.js";
 import { parseLimit } from "../utils/parseLimit.js";
+import { escapeRegex } from "../utils/regex.js";
 
 const router = Router();
 
@@ -73,7 +74,7 @@ router.get("/scans", async (req, res, next) => {
       filter.job_title = jobTitle;
     }
     if (q) {
-      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      const rx = new RegExp(escapeRegex(q), "i");
       filter.$or = [
         { candidate_name: rx },
         { email: rx },

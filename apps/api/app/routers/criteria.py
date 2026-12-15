@@ -75,28 +75,7 @@ async def sync_criteria_from_uat() -> CompanyCatalogSyncResponse:
     return CompanyCatalogSyncResponse(**result)
 
 
-@router.post("/criteria", response_model=CompanyCriteriaProfile, status_code=201)
-def create_local_criteria(
-    payload: CompanyCriteriaUpsertRequest,
-) -> CompanyCriteriaProfile:
-    title = payload.jobTitle.strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="กรุณาระบุชื่อตำแหน่งงาน")
-    pid = payload.id or f"custom-{int(time.time() * 1000)}"
-    saved = save_company_profile(
-        pid,
-        job_title=title,
-        category=payload.category,
-        hard_skills=payload.hardSkills,
-        must_have_skills=payload.mustHaveSkills,
-        soft_skills=payload.softSkills,
-        min_experience_years=payload.minExperienceYears,
-    )
-    return CompanyCriteriaProfile(**saved)
-
-
-@router.put("/criteria/{profile_id}", response_model=CompanyCriteriaProfile)
-def update_local_criteria(
+def _upsert_local_criteria(
     profile_id: str,
     payload: CompanyCriteriaUpsertRequest,
 ) -> CompanyCriteriaProfile:
@@ -113,6 +92,22 @@ def update_local_criteria(
         min_experience_years=payload.minExperienceYears,
     )
     return CompanyCriteriaProfile(**saved)
+
+
+@router.post("/criteria", response_model=CompanyCriteriaProfile, status_code=201)
+def create_local_criteria(
+    payload: CompanyCriteriaUpsertRequest,
+) -> CompanyCriteriaProfile:
+    pid = payload.id or f"custom-{int(time.time() * 1000)}"
+    return _upsert_local_criteria(pid, payload)
+
+
+@router.put("/criteria/{profile_id}", response_model=CompanyCriteriaProfile)
+def update_local_criteria(
+    profile_id: str,
+    payload: CompanyCriteriaUpsertRequest,
+) -> CompanyCriteriaProfile:
+    return _upsert_local_criteria(profile_id, payload)
 
 
 @router.delete("/criteria/{profile_id}")

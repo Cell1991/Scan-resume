@@ -18,7 +18,7 @@ Pipeline per page image:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
@@ -49,7 +49,6 @@ _REQUIRED_MODEL_FILES = (
     "en_rec.onnx",
     "en_dict.txt",
 )
-_OPTIONAL_MODEL_FILES = ("doc_ori.onnx", "line_ori.onnx")
 
 _DET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _DET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -61,7 +60,6 @@ _EMAIL_URL_HINT_RE = re.compile(
     r"@|www\.|https?://|github\.com|linkedin\.com|\.(?:com|net|org|io|dev|ai|ac\.th|co\.th|go\.th)\b",
     re.IGNORECASE,
 )
-_INTERLEAVED_THAI_IN_LATIN_RE = re.compile(r"[A-Za-z][\u0e00-\u0e7f]+[A-Za-z]")
 # Match Latin/ASCII spans polluted with 1-2 stray Thai characters even when glued directly
 # after a Thai word (e.g. "ออกแบบREรTAPI", "ฐานข้อมูลPoรtgreรQL", "/Scrนm", "Reลct", "Poพer").
 _LATIN_CONTAMINATED_SPAN_RE = re.compile(
@@ -99,7 +97,6 @@ class _DetectedItem:
     y0: float = 0.0
     x1: float = 0.0
     y1: float = 0.0
-    has_bullet_left: bool = False
 
     def __post_init__(self) -> None:
         self.x0 = float(self.box[:, 0].min())
@@ -477,7 +474,7 @@ class PPOCRv5Engine:
             return False
         # Inspect the leftmost component(s) before the main text begins
         comps.sort(key=lambda c: c[0])
-        bx, by, bw, bh, area, cx, cy = comps[0]
+        bx, by, bw, bh, area, _, cy = comps[0]
         # Must be compact (much shorter than full letter height) and roughly dot/square/dash shaped
         if bh > h * 0.42 or bw > h * 0.48 or bw < 2 or bh < 2:
             return False
@@ -681,7 +678,6 @@ class PPOCRv5Engine:
         """Run full neural OCR pipeline on one rendered page image."""
         rgb = np.asarray(pil_img.convert("RGB"), dtype=np.uint8)
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-        orig_h, orig_w = bgr.shape[:2]
 
         # 1. Document orientation classification (0 / 90 / 180 / 270)
         orientation_deg, ori_conf = self.classify_doc_orientation(bgr)
@@ -882,7 +878,6 @@ class PPOCRv5Engine:
         stitched_lines = self._stitch_same_row_items(items, col_split_px, gray_final)
         blocks = self._group_lines_into_blocks(
             stitched_lines,
-            col_split_px=col_split_px,
             scale_x=scale_x,
             scale_y=scale_y,
             origin=(ox, oy),
@@ -1154,7 +1149,6 @@ class PPOCRv5Engine:
     @staticmethod
     def _group_lines_into_blocks(
         stitched_lines: list[dict[str, Any]],
-        col_split_px: float | None,
         scale_x: float,
         scale_y: float,
         origin: tuple[float, float],

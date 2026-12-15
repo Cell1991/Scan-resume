@@ -27,20 +27,6 @@ from app.services.ats_scorer import (
     extract_all_resume_skills,
 )
 
-# Clean Thai Job Categories (สายงาน) for effortless browsing across 500+ real company roles
-CATEGORY_ORDER: tuple[str, ...] = (
-    "ไอทีและพัฒนาซอฟต์แวร์",
-    "งานขายและพัฒนาธุรกิจ",
-    "การตลาดและคอนเทนต์",
-    "บัญชีและการเงิน",
-    "บริหาร ธุรการ และ HR",
-    "วิศวกรรม ช่าง และผลิต",
-    "บริการลูกค้าและ Call Center",
-    "ออกแบบและสร้างสรรค์",
-    "การแพทย์และสุขภาพ",
-    "อื่นๆ",
-)
-
 _CATEGORY_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "ไอทีและพัฒนาซอฟต์แวร์",
@@ -385,9 +371,14 @@ def _invalidate_cache(db_path: Path | None = None) -> None:
         _PROFILES_CACHE.pop(str(db_path), None)
 
 
+_API_ROOT = Path(__file__).resolve().parents[2]
+
+
 def _catalog_db_path() -> Path:
-    base = Path(get_settings().history_db_path).parent
-    return base / "company_catalog.db"
+    hist_path = Path(get_settings().history_db_path)
+    if not hist_path.is_absolute():
+        hist_path = _API_ROOT / hist_path
+    return hist_path.parent / "company_catalog.db"
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -757,99 +748,6 @@ def get_cached_uat_recommendations(
         if len(picked) >= limit:
             break
     return picked, int(row["total_catalog_jobs"] or 0)
-
-
-def find_company_profile(
-    job_title: str = "",
-    job_id: str = "",
-    db_path: Path | None = None,
-) -> dict[str, Any] | None:
-    """Fast in-memory cached lookup for a company profile by ID, UAT job ID, or title."""
-    profiles = list_company_profiles(limit=2000, db_path=db_path)
-    jid = job_id.strip()
-    title_low = job_title.strip().lower()
-    if jid:
-        for p in profiles:
-            if p["id"] == jid or p.get("uatJobId") == jid:
-                return p
-    if title_low:
-        for p in profiles:
-            if p["jobTitle"].strip().lower() == title_low:
-                return p
-    return None
-
-
-def get_cached_uat_job_score(
-    resume_hash: str,
-    job_title: str = "",
-    job_id: str = "",
-    *,
-    ttl_hours: float = 24.0,
-    db_path: Path | None = None,
-) -> dict[str, Any] | None:
-    """Look up a cached real UAT AI score for a specific (resume, job) pair in < 1ms."""
-    jid = job_id.strip()
-    pos_norm = re.sub(r"\s+", " ", job_title).strip().lower()
-    if not jid and not pos_norm:
-        return None
-
-    with _get_conn(db_path) as conn:
-        row = None
-        if jid:
-            row = conn.execute(
-                "SELECT * FROM uat_resume_job_scores WHERE resume_hash = ? AND job_id = ?",
-                (resume_hash, jid),
-            ).fetchone()
-        if row is None and pos_norm:
-            row = conn.execute(
-                "SELECT * FROM uat_resume_job_scores WHERE resume_hash = ? AND position_norm = ? ORDER BY final_score DESC LIMIT 1",
-                (resume_hash, pos_norm),
-            ).fetchone()
-
-    if row is None:
-        # Fallback to older uat_recommend_cache entries created before uat_resume_job_scores existed
-        cached = get_cached_uat_recommendations(
-            resume_hash, limit=12, ttl_hours=ttl_hours, db_path=db_path
-        )
-        if cached is not None:
-            for it in cached[0]:
-                if (jid and it.get("job_id") == jid) or (
-                    pos_norm and re.sub(r"\s+", " ", str(it.get("position") or "")).strip().lower() == pos_norm
-                ):
-                    return {
-                        "job_id": str(it.get("job_id") or ""),
-                        "position": str(it.get("position") or ""),
-                        "final_score": float(it.get("final_score") or 0.0),
-                        "total_score": float(it.get("total_score") or 0.0),
-                        "full_score": float(it.get("full_score") or 10.0),
-                        "score_details": it.get("score_details") if isinstance(it.get("score_details"), dict) else {},
-                    }
-        return None
-
-    try:
-        created = datetime.fromisoformat(row["created_at"])
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        if (datetime.now(timezone.utc) - created) > timedelta(hours=ttl_hours):
-            return None
-        details = json.loads(row["score_details_json"])
-        if not isinstance(details, dict):
-            details = {}
-    except (ValueError, TypeError):
-        return None
-
-    return {
-        "job_id": row["job_id"],
-        "position": row["position"],
-        "final_score": float(row["final_score"]),
-        "total_score": float(row["total_score"]),
-        "full_score": float(row["full_score"]),
-        "score_details": {
-            str(k): float(v)
-            for k, v in details.items()
-            if isinstance(v, (int, float))
-        },
-    }
 
 
 def save_cached_uat_recommendations(

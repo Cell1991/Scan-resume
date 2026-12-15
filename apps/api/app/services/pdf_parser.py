@@ -309,7 +309,7 @@ def _extract_pdf_name_hint(
 
     # Pick largest font size, preferring higher up on the page
     plausible.sort(key=lambda item: (item[0], -item[2]), reverse=True)
-    best_size, best_x0, best_y0, best_x1, best_y1, first_line = plausible[0]
+    best_size, best_x0, best_y0, best_x1, best_y1, _ = plausible[0]
     best_cx = (best_x0 + best_x1) / 2.0
 
     def _is_standalone_nickname_line(txt: str) -> bool:

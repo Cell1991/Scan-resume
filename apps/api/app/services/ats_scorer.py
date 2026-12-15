@@ -13,6 +13,18 @@ import re
 
 from app.schemas.scan import KeywordComparisonItem, SkillGapResult
 
+
+def score_to_grade(score: float) -> str:
+    if score >= 85:
+        return "A"
+    if score >= 70:
+        return "B"
+    if score >= 55:
+        return "C"
+    if score >= 40:
+        return "D"
+    return "F"
+
 try:
     from pythainlp.corpus import thai_stopwords
     from pythainlp.tokenize import word_tokenize as thai_word_tokenize
@@ -284,17 +296,9 @@ def match_explicit_criteria(
     matched_total = len(matched_hard) + len(matched_soft)
     score = round((matched_total / total) * 100, 1) if total > 0 else 0.0
 
-    grade = (
-        "A" if score >= 85
-        else "B" if score >= 70
-        else "C" if score >= 55
-        else "D" if score >= 40
-        else "F"
-    )
-
     return SkillGapResult(
         match_score=score,
-        grade=grade,
+        grade=score_to_grade(score),  # type: ignore[arg-type]
         ats_passed=score >= 70,
         matched_hard_skills=matched_hard,
         missing_hard_skills=missing_hard,
@@ -462,20 +466,9 @@ def compute_ats_match(resume_text: str, job_description: str) -> SkillGapResult:
     else:
         score = 0.0
 
-    if score >= 85:
-        grade = "A"
-    elif score >= 70:
-        grade = "B"
-    elif score >= 55:
-        grade = "C"
-    elif score >= 40:
-        grade = "D"
-    else:
-        grade = "F"
-
     return SkillGapResult(
         match_score=score,
-        grade=grade,
+        grade=score_to_grade(score),  # type: ignore[arg-type]
         ats_passed=score >= 70,
         matched_hard_skills=matched_hard,
         missing_hard_skills=missing_hard,

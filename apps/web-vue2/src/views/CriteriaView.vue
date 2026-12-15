@@ -56,10 +56,9 @@
         <div
           v-for="group in groupedRoles.groups"
           :key="group.category"
-          :class="['flex flex-col', selectedCategory ? 'gap-1.5' : 'gap-1']"
+          class="flex flex-col gap-1"
         >
           <button
-            v-if="!selectedCategory"
             type="button"
             :class="[
               'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors',
@@ -83,7 +82,7 @@
             </span>
           </button>
 
-          <div v-if="selectedCategory || isGroupOpen(group)" :class="['flex flex-col gap-1.5', selectedCategory ? '' : 'pl-1']">
+          <div v-if="isGroupOpen(group)" class="flex flex-col gap-1.5 pl-1">
             <div
               v-for="profile in group.items"
               :key="profile.id"
@@ -366,7 +365,6 @@ export default {
       inputCls: INPUT_CLS,
       EXP_OPTIONS,
       roleSearch: "",
-      selectedCategory: "",
       expandedCategories: {},
       newRoleName: "",
       catalogHard: [],
@@ -397,17 +395,14 @@ export default {
     },
     groupedRoles() {
       const q = this.roleSearch.trim().toLowerCase();
-      const pool = this.selectedCategory
-        ? this.profiles.filter((p) => (p.category || "อื่นๆ") === this.selectedCategory)
-        : this.profiles;
       const filtered = q
-        ? pool.filter(
+        ? this.profiles.filter(
             (p) =>
               lower(p.jobTitle).includes(q) ||
               lower(p.category).includes(q) ||
               (p.hardSkills || []).some((s) => lower(s).includes(q))
           )
-        : pool;
+        : this.profiles;
       const buckets = new Map();
       for (const p of filtered) {
         const cat = p.category || "อื่นๆ";
@@ -426,7 +421,7 @@ export default {
       return { groups, totalMatched: filtered.length };
     },
     isFilteredView() {
-      return Boolean(this.roleSearch.trim() || this.selectedCategory);
+      return Boolean(this.roleSearch.trim());
     },
     filteredHard() {
       const have = new Set((this.activeProfile?.hardSkills || []).map(lower));
@@ -544,7 +539,7 @@ export default {
       const title = this.newRoleName.trim();
       if (!title) return;
       const tempId = `custom-${Date.now().toString(36)}`;
-      const category = this.selectedCategory || "อื่นๆ";
+      const category = "อื่นๆ";
       const draft = {
         id: tempId,
         jobTitle: title,
