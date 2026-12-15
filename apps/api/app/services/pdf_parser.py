@@ -23,6 +23,8 @@ from app.schemas.scan import (
 )
 from app.services.ocr import (
     OcrUnavailableError,
+    LOW_RES_LONG_SIDE,
+    image_long_side,
     image_to_pdf_document,
     ocr_page,
 )
@@ -62,6 +64,8 @@ class _ExtractionArtifacts:
     ocr_unavailable: bool = False
     ocr_engine: str | None = None
     ocr_confidence: float | None = None
+    # Uploaded image was smaller than ocr.LOW_RES_LONG_SIDE (it is enlarged before OCR)
+    low_resolution_image: bool = False
 
 
 def parse_resume_bytes(content: bytes, filename: str) -> ParsedResume:
@@ -283,7 +287,11 @@ def _extract_pdf_name_hint(
         except Exception:
             return None
 
-    max_y = (page_height or page.rect.height) * 0.38
+    height = page_height or page.rect.height
+    max_y = height * 0.38
+    # 11 pt on an A4 page. An uploaded image becomes a page sized at 300 DPI, which is much
+    # smaller than A4 in points, so the same visual size reads as fewer points: scale it.
+    min_size = 11.0 * min(1.0, height / 842.0) if height > 0 else 11.0
     lines_info: list[tuple[float, float, float, float, float, str]] = []
 
     for block in page_dict.get("blocks", []):
@@ -298,7 +306,7 @@ def _extract_pdf_name_hint(
                 continue
             line_text = "".join(s.get("text", "") for s in spans).strip()
             max_size = max((float(s.get("size", 0)) for s in spans), default=0.0)
-            if max_size >= 11.0 and line_text:
+            if max_size >= min_size and line_text:
                 lines_info.append(
                     (max_size, float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]), line_text)
                 )
@@ -404,6 +412,8 @@ def _extract_image(content: bytes) -> _ExtractionArtifacts:
     finally:
         doc.close()
     artifacts.is_scanned_pdf = True
+    long_side = image_long_side(content)
+    artifacts.low_resolution_image = long_side is not None and long_side < LOW_RES_LONG_SIDE
     return artifacts
 
 
@@ -691,6 +701,16 @@ def _build_ats_audit(
                 severity="warning",
                 message=f"หน้า {pages} เป็นรูปภาพล้วน ไม่มีข้อความที่ ATS อ่านได้ (ระบบของเราใช้ OCR อ่านแทนเพื่อวิเคราะห์ให้)",
                 recommendation="ATS จะข้ามเนื้อหาในหน้าดังกล่าว แนะนำให้สร้างหน้านั้นใหม่เป็นข้อความจริง แทนการแปะภาพสแกนหรือภาพหน้าจอ",
+            )
+        )
+
+    if artifacts.low_resolution_image and ocr_applied:
+        issues.append(
+            AtsIssue(
+                code="LOW_RESOLUTION_IMAGE",
+                severity="warning",
+                message="รูปภาพมีความละเอียดต่ำ ระบบขยายภาพก่อนอ่านแล้ว แต่ตัวอักษรเล็ก ๆ (อีเมล เบอร์โทร วรรณยุกต์) อาจยังอ่านผิดได้",
+                recommendation="ตรวจข้อมูลติดต่อกับไฟล์ต้นฉบับ หรือขอไฟล์ที่ชัดกว่านี้ (ด้านยาวอย่างน้อย 1600 พิกเซล หรือ PDF ต้นฉบับ)",
             )
         )
 

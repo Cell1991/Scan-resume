@@ -14,9 +14,26 @@ UNICODE_SPACE_RE = re.compile(r"[\u00a0\u2000-\u200a\u202f\u205f\u3000]")
 # A soft hyphen next to a digit/space/line edge stands for a visible dash; inside a word it's a hint
 SOFT_HYPHEN_AS_DASH_RE = re.compile(r"(?:(?<=[\d\s])|^)\u00ad|\u00ad(?=[\d\s]|$)", re.MULTILINE)
 EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+# ASCII digits only: Python's \d also matches Thai digits, and OCR reads a ☎ icon as "๑".
 PHONE_CANDIDATE_RE = re.compile(
-    r"(?<!\d)(?:\(?\+?\d{1,3}\)?[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\d)"
+    r"(?<![0-9])(?:\(?\+?[0-9]{1,3}\)?[\s.-]?)?(?:\(?[0-9]{2,4}\)?[\s.-]?)[0-9]{3,4}[\s.-]?[0-9]{3,4}(?![0-9])"
 )
+# A run that looks like a phone number but has OCR letter-for-digit swaps: O/o for 0, I/l for 1.
+# It must start on a digit (or the O of a leading 0), end on a digit, and hold at least 7 real digits, so words are left alone.
+_PHONE_CONFUSABLE_RUN_RE = re.compile(r"(?<![A-Za-z0-9])\+?\(?[0-9O][0-9\s().\-OoIl]{7,}[0-9](?![A-Za-z0-9])")
+_PHONE_DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1"})
+
+
+def _fix_phone_confusables(text: str) -> str:
+    def repl(m: re.Match[str]) -> str:
+        run = m.group(0)
+        if sum(ch.isdigit() for ch in run) < 7:
+            return run
+        return run.translate(_PHONE_DIGIT_FIX)
+
+    return _PHONE_CONFUSABLE_RUN_RE.sub(repl, text)
+
+
 DATE_RANGE_RE = re.compile(r"^(?:19|20)\d{2}[\s.-]+(?:19|20)\d{2}$")
 LINKEDIN_RE = re.compile(
     r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?",
@@ -40,6 +57,9 @@ NON_NAME_LINES = frozenset({
     "curriculum vitae",
     "cv",
     "ข้อมูลติดต่อ",
+    "ติดต่อ",
+    "ช่องทางการติดต่อ",
+    "ข้อมูลส่วนตัว",
     "ประวัติย่อ",
 })
 
@@ -693,12 +713,13 @@ def extract_contact_info(
 ) -> ContactInfo:
     """Extract candidate name, age, email, phone, LinkedIn, GitHub, and portfolio URLs."""
     email_match = EMAIL_RE.search(text)
-    email = email_match.group(0) if email_match else None
+    # Strip separator glyphs a design puts right before the address ("5678|_name@uni.ac.th")
+    email = email_match.group(0).lstrip("_.-+%") if email_match else None
     candidate_name = extract_candidate_name(text, name_hint=name_hint, email=email)
     age = extract_age(text)
 
     phone: str | None = None
-    for match in PHONE_CANDIDATE_RE.finditer(text):
+    for match in PHONE_CANDIDATE_RE.finditer(_fix_phone_confusables(text)):
         candidate = match.group(0).strip()
         if DATE_RANGE_RE.match(candidate):
             continue

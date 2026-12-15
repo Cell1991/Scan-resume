@@ -74,7 +74,13 @@ _STUDENT_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_GPAX_RE = re.compile(r"\b(?:gpax?|grade\s+point|เกรดเฉลี่ย)\s*[:=\-]?\s*([0-4]\.\d{1,2})(?:\s*/\s*4(?:\.00?)?)?", re.IGNORECASE)
+_GPAX_RE = re.compile(r"\b(?:gpax?|grade\s+point|เกรดเฉลี่?ย)\s*[:=\-]?\s*([0-4][.,]\d{1,2})(?!\d)(?:\s*/\s*4(?:[.,]00?)?)?", re.IGNORECASE)
+
+
+def _valid_gpax(raw: str) -> str | None:
+    """Normalize an OCR'd GPA ("3,10" -> "3.10") and reject values a 4-point scale can't have."""
+    value = raw.replace(",", ".")
+    return value if float(value) <= 4.0 else None
 _DEGREE_LINE_RE = re.compile(
     r"\b(?:ph\.?d|doctorate|m\.?sc|m\.?eng|m\.?b\.?a|m\.?a|master(?:'s)?|"
     r"b\.?sc|b\.?eng|b\.?b\.?a|b\.?a|b\.?tech|bachelor(?:'s)?|diploma|associate)\b|"
@@ -282,7 +288,7 @@ def _extract_education_summary(raw_text: str, sections: dict[str, str]) -> tuple
     search_pool = edu_text if edu_text else raw_text
 
     gpax_match = _GPAX_RE.search(search_pool) or _GPAX_RE.search(raw_text)
-    gpax = gpax_match.group(1) if gpax_match else None
+    gpax = _valid_gpax(gpax_match.group(1)) if gpax_match else None
 
     degree_line: str | None = None
     uni_line: str | None = None
@@ -360,6 +366,34 @@ def _split_university_name(frag: str) -> tuple[str | None, str]:
     return name, re.sub(r"\s+", " ", rest)
 
 
+# A Thai university name cut by a narrow column: "สถาบันเทคโนโลยีพระจอมเกล้าเจ้าคุณทหาร\nลาดกระบัง"
+_TH_UNI_WRAP_RE = re.compile(r"((?:มหาวิทยาลัย|สถาบัน)[\u0e00-\u0e7f]+)[ \t]*\r?\n[ \t]*([\u0e00-\u0e7f]{2,15})[ \t]*(?=\r?\n|$)")
+_NOT_UNI_TAIL_RE = re.compile(r"^(?:คณะ|สาขา|ภาค|เกรด|วิทยาเขต|ปริญญา|ประกาศนียบัตร|มัธยม|ระดับ)")
+
+
+def _rejoin_wrapped_thai_university(text: str) -> str:
+    def repl(m: re.Match[str]) -> str:
+        tail = m.group(2)
+        if (
+            _NOT_UNI_TAIL_RE.match(tail)
+            or _DEGREE_LINE_RE.search(tail)
+            or _UNI_LINE_RE.search(tail)
+            or tail.rstrip(":") in _THAI_SECTION_WORDS
+        ):
+            return m.group(0)
+        return m.group(1) + tail
+
+    return _TH_UNI_WRAP_RE.sub(repl, text)
+
+
+# Short Thai headings that can follow an education entry
+_THAI_SECTION_WORDS = frozenset({
+    "ทักษะ", "ภาษา", "ประสบการณ์", "ประสบการณ์ทำงาน", "ผลงาน", "โครงการ", "กิจกรรม", "รางวัล",
+    "ติดต่อ", "ข้อมูลส่วนตัว", "การศึกษา", "ประวัติการศึกษา", "ความสามารถ", "งานอดิเรก", "บุคคลอ้างอิง",
+    "ใบรับรอง", "การอบรม", "สรุปประวัติ", "เกี่ยวกับฉัน",
+})
+
+
 def _extract_university_and_faculty(
     raw_text: str, sections: dict[str, str]
 ) -> tuple[str | None, str | None]:
@@ -372,6 +406,7 @@ def _extract_university_and_faculty(
     # Rejoin wrapped university names across line breaks (e.g. "Naresuan\nUniversity")
     edu_text = re.sub(r"[ \t]*\r?\n[ \t]*(?=(?:University|Institute)\b)", " ", edu_text)
     edu_text = re.sub(r"\b(University|Institute)\s+of[ \t]*\r?\n[ \t]*", r"\1 of ", edu_text)
+    edu_text = _rejoin_wrapped_thai_university(edu_text)
     university: str | None = None
     faculty: str | None = None
     degree: str | None = None

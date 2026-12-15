@@ -409,3 +409,93 @@ def test_vlm_strip_wrappers_cleans_markdown_and_figure_tags():
 
     raw = "```markdown\n# SOMCHAI JAIDEE\n<figure>profile photo</figure>\n**Experience**\n• Built APIs\n```"
     assert _strip_vlm_wrappers(raw) == "SOMCHAI JAIDEE\nExperience\n• Built APIs"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("interest in web development and Al", "interest in web development and AI"),
+        ("Developed Al-Smishing, a web app that uses Al to detect scams", "Developed AI-Smishing, a web app that uses AI to detect scams"),
+        ("Al/ML Engineer", "AI/ML Engineer"),
+        ("Al Engineer intern", "AI Engineer intern"),
+        ("Al Pacino", "Al Pacino"),  # a first name stays
+        ("Albert, Alpine, et al.", "Albert, Alpine, et al."),
+    ],
+)
+def test_ocr_line_fixes_ai_read_as_al(raw, expected):
+    from app.services.ocr_ppocr import normalize_ocr_line
+
+    assert normalize_ocr_line(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("integrated them with RESTful APls for data fetching", "integrated them with RESTful APIs for data fetching"),
+        ("Built Ul components and a CLl tool", "Built UI components and a CLI tool"),
+        ("Tracked KPls in Power Bl", "Tracked KPIs in Power BI"),
+        ("Hello world, Apple pie, APlication", "Hello world, Apple pie, APlication"),  # not acronyms
+    ],
+)
+def test_ocr_line_fixes_acronyms_with_i_read_as_l(raw, expected):
+    from app.services.ocr_ppocr import normalize_ocr_line
+
+    assert normalize_ocr_line(raw) == expected
+
+
+def test_small_upload_is_enlarged_before_ocr_and_large_one_is_not():
+    small = Image.new("RGB", (620, 877), "white")
+    big = ocr.upscale_low_resolution(small)
+    assert max(big.size) == 2400 and big.size[0] / big.size[1] == pytest.approx(620 / 877, rel=0.01)
+
+    tiny = Image.new("RGB", (300, 400), "white")
+    assert ocr.upscale_low_resolution(tiny).size == (900, 1200)  # capped at 3x
+
+    normal = Image.new("RGB", (1414, 2000), "white")
+    assert ocr.upscale_low_resolution(normal) is normal
+
+
+def _small_resume_png() -> bytes:
+    full = Image.open(io.BytesIO(_resume_png()))
+    small = full.resize((full.width // 2, full.height // 2), Image.Resampling.LANCZOS)  # 1240 px long side
+    buf = io.BytesIO()
+    small.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@needs_ocr
+def test_low_resolution_image_is_flagged_but_still_read():
+    parsed = parse_resume_bytes(_small_resume_png(), "small.png")
+
+    low = [i for i in parsed.ats_check.issues if i.code == "LOW_RESOLUTION_IMAGE"]
+    assert low and low[0].severity == "warning"
+    assert parsed.contact.email == "somchai@example.com"
+
+    normal = parse_resume_bytes(_resume_png(), "resume.png")
+    assert not any(i.code == "LOW_RESOLUTION_IMAGE" for i in normal.ats_check.issues)
+
+
+def test_mixed_thai_line_keeps_thai_words_and_takes_address_from_english_read():
+    from app.services.ocr_ppocr import graft_contact_tokens
+
+    # Thai read keeps the label but garbles "rn"; English read gets the address but not the label
+    assert graft_contact_tokens("อีเมละthanakorm.dev@example.com", "Swa: thanakorn.dev@example.com") == (
+        "อีเมละ thanakorn.dev@example.com"
+    )
+    assert graft_contact_tokens(
+        "chanida.w@example.com · 085-770-2918 · อายุ 27 ปี", "chanida.w@example.com · 085-770-2918 ·27"
+    ) == "chanida.w@example.com · 085-770-2918 · อายุ 27 ปี"
+    assert graft_contact_tokens("อีเมล a@b.com", "Swa: nothing here") is None
+
+
+def test_name_hint_found_on_image_page_with_small_point_sizes():
+    """An image upload becomes a 300 DPI page (~half of A4 in points), so a 7 pt name is the headline."""
+    from app.services.pdf_parser import _extract_pdf_name_hint
+
+    def line(text, size, y):
+        return {"bbox": (95, y, 200, y + size), "spans": [{"text": text, "size": size}]}
+
+    page_dict = {"blocks": [{"type": 0, "lines": [
+        line("ติดต่อ", 5.0, 30), line("ธีรภัทร สุขสวัสดิ์", 7.3, 12), line("DevOps Engineer", 5.0, 22),
+    ]}]}
+    assert _extract_pdf_name_hint(None, page_dict, page_height=421.0) == "ธีรภัทร สุขสวัสดิ์"

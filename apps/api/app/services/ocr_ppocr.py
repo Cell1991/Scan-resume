@@ -60,6 +60,38 @@ _EMAIL_URL_HINT_RE = re.compile(
     r"@|www\.|https?://|github\.com|linkedin\.com|\.(?:com|net|org|io|dev|ai|ac\.th|co\.th|go\.th)\b",
     re.IGNORECASE,
 )
+# E-mail / URL tokens (Latin only, so a Thai label glued in front is not part of the match)
+_CONTACT_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+    r"|(?:https?://|www\.)[A-Za-z0-9./_%#?=&-]+"
+    r"|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|net|org|io|dev|ai|ac\.th|co\.th|go\.th)(?:/[A-Za-z0-9./_%#?=&-]*)?",
+    re.IGNORECASE,
+)
+
+
+def graft_contact_tokens(thai_read: str, english_read: str) -> str | None:
+    """Put the English recognizer's e-mails/URLs into the Thai recognizer's line.
+
+    A line like "อีเมล: name@example.com" needs both: the Thai model keeps "อีเมล" but
+    garbles the address ("rn" -> "m"); the English model reads the address but turns the
+    Thai label into junk ("Swa:"). Returns None when the counts don't line up.
+    """
+    th_tokens = list(_CONTACT_TOKEN_RE.finditer(thai_read))
+    en_tokens = [m.group(0) for m in _CONTACT_TOKEN_RE.finditer(english_read)]
+    if not th_tokens or len(th_tokens) != len(en_tokens):
+        return None
+    out = []
+    last = 0
+    for m, en in zip(th_tokens, en_tokens):
+        before = thai_read[last : m.start()]
+        if before and _THAI_CHAR_RE.match(before[-1]):
+            before += " "  # keep a Thai label from gluing onto the address
+        out.append(before + en)
+        last = m.end()
+    out.append(thai_read[last:])
+    return "".join(out)
+
+
 # Match Latin/ASCII spans polluted with 1-2 stray Thai characters even when glued directly
 # after a Thai word (e.g. "ออกแบบREรTAPI", "ฐานข้อมูลPoรtgreรQL", "/Scrนm", "Reลct", "Poพer").
 _LATIN_CONTAMINATED_SPAN_RE = re.compile(
@@ -69,6 +101,44 @@ _LATIN_WITH_TRAILING_THAI_RE = re.compile(r"^[A-Za-z0-9._+-]{3,}[\u0e00-\u0e7f]{
 _LATIN_WITH_LEADING_THAI_RE = re.compile(r"^[\u0e00-\u0e7f]{1,2}[A-Za-z0-9._+-]{3,}$")
 _SARA_AM_RE = re.compile("ํ\\s*า")
 _EMAIL_SPACE_RE = re.compile(r"([A-Za-z0-9._%+-]+)\s*@\s*([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+# The English recognizer often reads the acronym "AI" as "Al" (lowercase L): same glyphs in
+# most sans-serif fonts. Fix it unless it looks like a person's name ("Al Pacino").
+_AL_NAME_GUARD_RE = re.compile(r"(?<![A-Za-z])Al\s+([A-Z][a-z]+)")
+_AI_FOLLOWER_WORDS = frozenset({
+    "Engineer", "Engineering", "Developer", "Development", "Model", "Models", "Tool", "Tools",
+    "Chatbot", "Agent", "Agents", "Research", "Researcher", "Ethics", "Application", "Applications",
+    "Solutions", "Platform", "Powered", "Based", "Detection", "Assistant", "Specialist",
+})
+
+
+def fix_ai_acronym(text: str) -> str:
+    """Turn the common OCR misread "Al" back into "AI" (e.g. "Al-Smishing", "uses Al to")."""
+    if "Al" not in text:
+        return text
+
+    def repl(m: re.Match[str]) -> str:
+        nxt = _AL_NAME_GUARD_RE.match(text, m.start())
+        if nxt and nxt.group(1) not in _AI_FOLLOWER_WORDS:
+            return m.group(0)  # probably a first name
+        return "AI"
+
+    return re.sub(r"(?<![A-Za-z])Al(?![A-Za-z])", repl, text)
+
+
+# Tech acronyms whose capital I the English recognizer reads as a lowercase l ("RESTful APls").
+# Only exact known terms are fixed, so ordinary words with an "l" are never touched.
+_I_ACRONYMS = ("API", "APIs", "UI", "UIs", "GUI", "CLI", "KPI", "KPIs", "BI", "CI", "ROI", "URI", "SDKs")
+_I_ACRONYM_BY_MISREAD = {a.replace("I", "l"): a for a in _I_ACRONYMS if "I" in a}
+_I_ACRONYM_RE = re.compile(
+    r"(?<![A-Za-z])(" + "|".join(sorted(map(re.escape, _I_ACRONYM_BY_MISREAD), key=len, reverse=True)) + r")(?![A-Za-z])"
+)
+
+
+def fix_i_acronyms(text: str) -> str:
+    """Turn "APls" / "Ul" / "Gul"-style misreads of I-containing acronyms back into the acronym."""
+    if "l" not in text:
+        return text
+    return _I_ACRONYM_RE.sub(lambda m: _I_ACRONYM_BY_MISREAD[m.group(1)], text)
 _LEADING_BULLET_RE = re.compile(r"^\s*(?:[-*•●▪◦‣⁃➢➤▸►✓–—]|\d+[.)])\s*")
 
 _ENGINE_LOCK = threading.Lock()
@@ -180,6 +250,8 @@ def normalize_ocr_line(text: str) -> str:
             cleaned,
         )
     cleaned = _EMAIL_SPACE_RE.sub(r"\1@\2", cleaned)
+    cleaned = fix_ai_acronym(cleaned)
+    cleaned = fix_i_acronyms(cleaned)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
     return cleaned
 
@@ -789,6 +861,7 @@ class PPOCRv5Engine:
         chosen_texts: list[str] = []
         chosen_confs: list[float] = []
         rescue_indices: list[int] = []
+        grafted_indices: set[int] = set()  # Thai read + English addresses; a re-read would undo it
 
         for idx, (crop, (txt, conf, spans, eff_t)) in enumerate(zip(crops, primary_res)):
             best_txt, best_conf = txt, conf
@@ -800,6 +873,15 @@ class PPOCRv5Engine:
                     if e_txt.strip() and e_conf >= conf - 0.03:
                         best_txt, best_conf = e_txt, e_conf
                         used_primary = False
+                elif len(_THAI_CHAR_RE.findall(txt)) >= 4:
+                    # Real Thai words next to an e-mail/URL ("อีเมล: x@y.com", "email · อายุ 27 ปี"):
+                    # taking the English read for the whole crop would delete them. Keep the Thai
+                    # read and take only the addresses from the English read.
+                    grafted = graft_contact_tokens(txt, e_txt) if e_txt.strip() else None
+                    if grafted is not None:
+                        best_txt = grafted
+                        used_primary = False  # spans no longer match; skip the CTC repair
+                        grafted_indices.add(idx)
                 else:
                     # Suspicious Thai inside English-dominant / email / URL crop
                     if e_txt.strip() and e_conf >= max(0.88, conf - 0.03):
@@ -818,7 +900,7 @@ class PPOCRv5Engine:
 
             chosen_texts.append(best_txt)
             chosen_confs.append(best_conf)
-            if best_conf < 0.84:
+            if best_conf < 0.84 and idx not in grafted_indices:
                 rescue_indices.append(idx)
 
         # Low-confidence crop rescue (CLAHE + wider vertical padding for tall Thai tone marks)

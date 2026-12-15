@@ -164,13 +164,36 @@ class BulletImpactAudit:
     weak_phrase_count: int
 
 
+# Links and e-mail addresses are contact details, not skills: "github.com/user" must not count as Git.
+_URL_OR_EMAIL_RE = re.compile(
+    r"https?://\S+"
+    r"|www\.\S+"
+    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|\b(?:[\w-]+\.)+(?:com|org|co\.th|ac\.th|in\.th|me|dev|io|app)/\S*"
+    r"|\b(?:[\w-]+\.)+(?:com|org|co\.th|ac\.th|in\.th)\b",
+    re.IGNORECASE,
+)
+
+# Thai tone marks / thanthakhat / mai taikhu. OCR on small or blurry text drops them
+# ("\u0e01\u0e32\u0e23\u0e2a\u0e37\u0e48\u0e2d\u0e2a\u0e32\u0e23" -> "\u0e01\u0e32\u0e23\u0e2a\u0e37\u0e2d\u0e2a\u0e32\u0e23"), so Thai aliases are matched with them ignored on both sides.
+_THAI_TONE_RE = re.compile("[\u0e47-\u0e4c]")
+
+
+def _strip_urls_and_emails(text: str) -> str:
+    return _URL_OR_EMAIL_RE.sub(" ", text)
+
+
 def _count_alias_occurrences(text_lower: str, aliases: tuple[str, ...]) -> int:
+    text_lower = _strip_urls_and_emails(text_lower)
+    thai_toneless: str | None = None
     total = 0
     for alias in aliases:
         if alias in ("c#", "c++", ".net"):
             total += len(re.findall(re.escape(alias), text_lower))
         elif any("\u0e00" <= ch <= "\u0e7f" for ch in alias):
-            total += len(re.findall(re.escape(alias), text_lower))
+            if thai_toneless is None:
+                thai_toneless = _THAI_TONE_RE.sub("", text_lower)
+            total += len(re.findall(re.escape(_THAI_TONE_RE.sub("", alias)), thai_toneless))
         else:
             total += len(re.findall(rf"(?<!\w){re.escape(alias)}(?!\w)", text_lower))
     return total

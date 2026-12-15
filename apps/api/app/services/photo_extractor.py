@@ -173,7 +173,9 @@ def _detect_faces_bgr(bgr: np.ndarray) -> list[tuple[int, int, int, int]]:
     scale = min(1.0, max_dim / max(w, h))
     small = cv2.resize(bgr, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    gray = cv2.equalizeHist(gray)
+    # Local contrast (CLAHE), not a global equalizeHist: on a mostly white page the global
+    # histogram is dominated by paper, which flattens the small portrait and hides the face.
+    gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
 
     min_face = max(28, round(min(small.shape[:2]) * 0.04))
     detections: list[tuple[int, int, int, int]] = []
@@ -230,6 +232,8 @@ def _crop_face_portrait(
     y1 = max(0, fy - pad_top)
     y2 = min(h, fy + fh + pad_bot)
 
+    x1, y1, x2, y2 = _trim_to_photo_edges(bgr, (x1, y1, x2, y2), (fx, fy, fw, fh))
+
     cw, ch = x2 - x1, y2 - y1
     if cw < 48 or ch < 48:
         return None
@@ -238,6 +242,80 @@ def _crop_face_portrait(
     if _count_quantized_colours(crop) < 80:
         return None
     return crop
+
+
+_PAGE_BG_TOLERANCE = 24  # max per-channel distance from the paper colour
+_EMPTY_LINE_FRACTION = 0.02  # a row/column with less "ink" than this counts as paper
+_MIN_GAP_LINES = 3  # consecutive paper lines needed to call it the photo's edge
+
+
+def _trim_to_photo_edges(
+    bgr: np.ndarray,
+    box: tuple[int, int, int, int],
+    face: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    """Shrink a padded portrait box so it stops at the photo's own edges.
+
+    On a page, the portrait sits on paper with a small gap before the nearest text
+    ("SUMMARY" just under it). Walking outward from the face, the first band of
+    paper-coloured lines marks the photo's border; anything past it is page content.
+    A photo that fills its area (no paper gap) keeps the original box.
+    """
+    x1, y1, x2, y2 = box
+    fx, fy, fw, fh = face
+    h, w = bgr.shape[:2]
+
+    border = np.concatenate([bgr[0], bgr[-1], bgr[:, 0], bgr[:, -1]]).astype(np.int16)
+    paper = np.median(border, axis=0)
+    region = bgr[y1:y2, x1:x2].astype(np.int16)
+    ink = np.abs(region - paper).max(axis=2) > _PAGE_BG_TOLERANCE  # True = not paper
+    if not ink.any():
+        return box
+
+
+    def first_gap(profile: np.ndarray, start: int, step: int) -> int | None:
+        run = 0
+        i = start
+        while 0 <= i < len(profile):
+            if profile[i] < _EMPTY_LINE_FRACTION:
+                run += 1
+                if run >= _MIN_GAP_LINES:
+                    return i - step * (_MIN_GAP_LINES - 1)  # first paper line of the gap
+            else:
+                run = 0
+            i += step
+        return None
+
+    face_top, face_bot = max(0, fy - y1), min(y2 - y1 - 1, fy + fh - y1)
+    face_left, face_right = max(0, fx - x1), min(x2 - x1 - 1, fx + fw - x1)
+
+    # Rows first (text above/below the photo), then columns measured only over the rows
+    # that are left, so a heading under the photo can't hide the paper beside it.
+    # A second row pass then uses only the remaining columns.
+    top, bot, left, right = 0, ink.shape[0], 0, ink.shape[1]
+    for axis in ("rows", "cols", "rows"):
+        sub = ink[top:bot, left:right]
+        if axis == "rows":
+            profile = sub.mean(axis=1)
+            gap = first_gap(profile, face_bot - top, 1)
+            new_bot = top + gap if gap is not None else bot
+            gap = first_gap(profile, face_top - top, -1)
+            top = top + gap + 1 if gap is not None else top
+            bot = new_bot
+        else:
+            profile = sub.mean(axis=0)
+            gap = first_gap(profile, face_right - left, 1)
+            new_right = left + gap if gap is not None else right
+            gap = first_gap(profile, face_left - left, -1)
+            left = left + gap + 1 if gap is not None else left
+            right = new_right
+
+    new_x1, new_y1, new_x2, new_y2 = x1 + left, y1 + top, x1 + right, y1 + bot
+
+    # Never cut into the face itself.
+    new_x1, new_y1 = min(new_x1, fx), min(new_y1, fy)
+    new_x2, new_y2 = max(new_x2, min(w, fx + fw)), max(new_y2, min(h, fy + fh))
+    return new_x1, new_y1, new_x2, new_y2
 
 
 def _count_quantized_colours(arr: np.ndarray) -> int:

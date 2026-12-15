@@ -67,3 +67,29 @@ def test_thai_word_by_word_tokenization_and_match_endpoint() -> None:
     keywords = {item["keyword"]: item for item in body["keyword_comparison"]}
     assert "การตลาด" in keywords
     assert keywords["การตลาด"]["status"] == "missing"
+
+
+def test_profile_links_do_not_count_as_skills() -> None:
+    from app.services.ats_scorer import extract_all_resume_skills, match_explicit_criteria
+
+    text = (
+        "SOMCHAI JAIDEE | somchai@uni.ac.th | github.com/someone | https://gitlab.com/x/y\n"
+        "Skills: HTML, CSS, Node.js, ASP.NET"
+    )
+    skills = extract_all_resume_skills(text)
+    assert "Git" not in skills
+    assert {"HTML/CSS", "Node.js", "C#"} <= set(skills)
+
+    result = match_explicit_criteria(text, ["Git", "HTML"], [])
+    assert result.missing_hard_skills == ["Git"]
+
+    # A real mention still counts.
+    assert "Git" in extract_all_resume_skills("Tools: Git, GitHub Actions")
+
+
+def test_thai_skill_matches_even_when_ocr_drops_tone_marks() -> None:
+    from app.services.ats_scorer import match_explicit_criteria
+
+    # OCR read "การสื่อสาร" as "การสือสาร" (mai ek dropped)
+    result = match_explicit_criteria("มีทักษะการสือสารและทำงานเป็นทีม", [], ["Communication"])
+    assert result.matched_soft_skills == ["Communication"]

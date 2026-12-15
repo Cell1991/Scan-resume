@@ -432,3 +432,33 @@ def test_extracts_multiple_education_degrees_bachelor_master_phd() -> None:
     assert profile.education_entries[0].gpax == "3.92"
     assert profile.education_entries[2].university == "มหาวิทยาลัยเกษตรศาสตร์"
     assert profile.education_entries[2].gpax == "3.55"
+
+
+def test_gpax_accepts_decimal_comma_and_rejects_values_above_four() -> None:
+    from app.services.hr_analyzer import _GPAX_RE, _valid_gpax
+
+    def read(text: str) -> str | None:
+        m = _GPAX_RE.search(text)
+        return _valid_gpax(m.group(1)) if m else None
+
+    assert read("GPA: 3,10") == "3.10"
+    assert read("GPAX 3.75 / 4.00") == "3.75"
+    assert read("GPA 4.50") is None
+
+
+def test_gpax_label_found_when_ocr_drops_its_tone_mark() -> None:
+    from app.services.hr_analyzer import _GPAX_RE
+
+    assert _GPAX_RE.search("เกรดเฉลีย: 3.65").group(1) == "3.65"
+
+
+def test_thai_university_name_wrapped_in_a_narrow_column_is_rejoined() -> None:
+    from app.services.hr_analyzer import _extract_university_and_faculty
+
+    text = "การศึกษา\nสถาบันเทคโนโลยีพระจอมเกล้าเจ้าคุณทหาร\nลาดกระบัง\nวิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรม\nเกรดเฉลี่ย: 2.95"
+    uni, _ = _extract_university_and_faculty(text, {})
+    assert uni == "สถาบันเทคโนโลยีพระจอมเกล้าเจ้าคุณทหารลาดกระบัง"
+
+    # A short heading after the university is not glued on
+    uni, _ = _extract_university_and_faculty("มหาวิทยาลัยมหิดล\nทักษะ\nPython", {})
+    assert uni == "มหาวิทยาลัยมหิดล"

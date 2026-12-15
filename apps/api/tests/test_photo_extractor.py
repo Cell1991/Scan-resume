@@ -96,3 +96,58 @@ def test_extract_photo_from_image_and_scanned_pdf_via_face_detector(monkeypatch)
     pdf_res = extract_candidate_photo(scanned_pdf, "pdf")
     assert pdf_res is not None
     assert pdf_res.startswith("data:image/jpeg;base64,")
+
+
+def test_face_detector_uses_local_contrast_not_global_equalize(monkeypatch) -> None:
+    """A global equalizeHist on a mostly white page washed out the portrait so no face was found.
+    The detector must hand the cascade a CLAHE (local contrast) image instead."""
+    from app.services import photo_extractor as pe
+
+    page = np.full((1000, 700, 3), 250, dtype=np.uint8)
+    page[100:300, 80:240] = _make_portrait_bgr(160, 200)
+
+    seen: list[np.ndarray] = []
+
+    class _RecordingCascade:
+        def detectMultiScale(self, gray, **_kwargs):  # noqa: N802 - OpenCV name
+            seen.append(gray.copy())
+            return []
+
+    monkeypatch.setattr(pe, "_get_cascades", lambda: [_RecordingCascade()])
+    assert pe._detect_faces_bgr(page) == []
+    assert len(seen) == 1
+
+    gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+    expected = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    assert np.array_equal(seen[0], expected)
+    assert not np.array_equal(seen[0], cv2.equalizeHist(gray))
+
+
+def test_face_crop_stops_at_photo_edges_not_heading_below() -> None:
+    """The padded head-and-shoulders box used to run past the photo into the heading under it."""
+    from app.services.photo_extractor import _crop_face_portrait
+
+    page = np.full((900, 700, 3), 255, dtype=np.uint8)
+    px1, py1, px2, py2 = 100, 60, 315, 305  # photo on the page
+    page[py1:py2, px1:px2] = _make_portrait_bgr(px2 - px1, py2 - py1)
+    cv2.putText(page, "SUMMARY", (78, 335), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 3)
+    cv2.putText(page, "4th-year Computer Science student", (78, 380), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
+
+    face = (148, 107, 123, 123)
+    crop = _crop_face_portrait(page, [face])
+    assert crop is not None
+    assert crop.shape[0] <= py2 - py1 and crop.shape[1] <= px2 - px1
+    # Nothing of the page (white paper or black text) along the crop's edges
+    for edge in (crop[0], crop[-1], crop[:, 0], crop[:, -1]):
+        assert (edge.max(axis=1) < 250).mean() > 0.9
+        assert (edge.max(axis=1) < 30).mean() < 0.05
+
+
+def test_face_crop_keeps_padding_when_photo_fills_the_image() -> None:
+    from app.services.photo_extractor import _crop_face_portrait
+
+    photo = _make_portrait_bgr(400, 500)
+    crop = _crop_face_portrait(photo, [(140, 120, 120, 120)])
+    assert crop is not None
+    # Same box as before the trim: 0.55/0.48/0.92 face-width padding, clipped to the image
+    assert crop.shape[:2] == (min(500, 240 + 110) - (120 - 58), min(400, 260 + 66) - (140 - 66))
