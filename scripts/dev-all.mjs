@@ -1,16 +1,24 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
+// Prefer the API's virtualenv (it has FastAPI, OCR models, etc.); fall back to the system python.
+const apiDir = path.join(rootDir, "apps", "api");
+const venvPython = path.join(apiDir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+// shell: true on Windows joins cmd + args into one string, so quote paths with spaces
+const pythonCmd = existsSync(venvPython) ? `"${venvPython}"` : "python";
+
+
 const services = [
   {
     name: "API",
     color: "\x1b[36m",
-    cwd: path.join(rootDir, "apps", "api"),
-    cmd: "python",
+    cwd: apiDir,
+    cmd: pythonCmd,
     args: ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--reload"],
   },
   {

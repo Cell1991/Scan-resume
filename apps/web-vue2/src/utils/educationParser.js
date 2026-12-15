@@ -72,6 +72,41 @@ export function splitFacultyAndMajor(raw) {
   return { faculty: "ไม่ระบุ", major: cleaned };
 }
 
+/**
+ * Scans saved before the university/faculty split only carry the summary
+ * "degree · university" (the API's fixed separator): split it the same way.
+ */
+function splitLegacyEducation(summary) {
+  if (!summary) return [null, null];
+  const parts = summary
+    .split(" · ")
+    .map((p) => p.replace(GRADE_TEXT_RE, "").replace(/\s{2,}/g, " ").trim().replace(/,$/, ""))
+    .filter(Boolean);
+  if (parts.length >= 2) return [parts[parts.length - 1], parts[0]];
+  const only = parts[0] ?? null;
+  return only && /university|institute|มหาวิทยาลัย|สถาบัน/i.test(only) ? [only, null] : [null, only];
+}
+
+function detectEduLevel(text) {
+  if (!text) return null;
+  if (/\b(?:ph\.?\s*d\.?|d\.?\s*eng\.?|doctorate|doctor\s+of)\b|ปรัชญาดุษฎีบัณฑิต|ดุษฎีบัณฑิต|ปริญญาเอก|ป\.?\s*เอก/i.test(text)) {
+    return "ปริญญาเอก";
+  }
+  if (/\b(?:m\.?\s*sc\.?|m\.?\s*eng\.?|m\.?\s*b\.?\s*a\.?|m\.?\s*a\.?|master(?:'?s)?(?:\s+(?:of|in|degree))?)\b|มหาบัณฑิต|ปริญญาโท|ป\.?\s*โท/i.test(text)) {
+    return "ปริญญาโท";
+  }
+  if (/\b(?:b\.?\s*sc\.?|b\.?\s*eng\.?|b\.?\s*b\.?\s*a\.?|b\.?\s*a\.?|b\.?\s*com\.?|bachelor(?:'?s)?(?:\s+(?:of|in|degree))?)\b|วศ\.?\s*บ\.?|วท\.?\s*บ\.?|บธ\.?\s*บ\.?|ศศ\.?\s*บ\.?|ปริญญาตรี|ป\.?\s*ตรี|บัณฑิต/i.test(text)) {
+    return "ปริญญาตรี";
+  }
+  if (/ปวส\.?|อนุปริญญา|\b(?:associate\s+degree|higher\s+vocational|diploma)\b/i.test(text)) {
+    return "ปวส. / อนุปริญญา";
+  }
+  if (/ปวช\.?|มัธยมศึกษา|ม\.?\s*6|\bhigh\s+school\b/i.test(text)) {
+    return "มัธยมศึกษา / ปวช.";
+  }
+  return null;
+}
+
 export function educationRows(profile) {
   if (!profile) return [];
   const entries = profile.education_entries || [];
@@ -80,7 +115,7 @@ export function educationRows(profile) {
       const uni = cleanUniversityName(e.university) || "ไม่ระบุ";
       const { faculty, major } = splitFacultyAndMajor(e.faculty);
       return {
-        level: e.level || "ไม่ระบุ",
+        level: e.level || detectEduLevel(e.faculty) || "ไม่ระบุ",
         university: uni,
         faculty,
         major,
@@ -88,11 +123,19 @@ export function educationRows(profile) {
       };
     });
   }
-  const uni = cleanUniversityName(profile.university) || "ไม่ระบุ";
-  const { faculty, major } = splitFacultyAndMajor(profile.faculty || profile.education);
+  const legacy = profile.university === undefined && profile.faculty === undefined;
+  const [rawUniversity, rawFaculty] = legacy
+    ? splitLegacyEducation(profile.education)
+    : [profile.university ?? null, profile.faculty ?? null];
+  const uni = cleanUniversityName(rawUniversity) || "ไม่ระบุ";
+  const { faculty, major } = splitFacultyAndMajor(rawFaculty);
   return [
     {
-      level: profile.education_level || "ไม่ระบุ",
+      level:
+        profile.education_level ||
+        detectEduLevel(rawFaculty) ||
+        detectEduLevel(profile.education) ||
+        "ไม่ระบุ",
       university: uni,
       faculty,
       major,
@@ -114,16 +157,23 @@ function formatDob(iso) {
 }
 
 export function normalizeInfoRows(rows = []) {
-  const skip = new Set(["ระบบ OCR", "วิธีอ่านข้อความ", "วิธีอ่านเอกสาร", "ความแม่นยำการอ่าน"]);
-  const map = {
-    ชื่อผู้สมัคร: "ชื่อ-นามสกุล",
-    เบอร์โทร: "เบอร์โทรศัพท์",
-    "จำนวนหน้า / คำ": "ความยาวเอกสาร",
-    ภาษาเอกสาร: "ภาษาที่ใช้",
-  };
+  const skip = new Set([
+    "ระบบ OCR",
+    "วิธีอ่านข้อความ",
+    "วิธีอ่านเอกสาร",
+    "ความแม่นยำการอ่าน",
+    "ความยาวเอกสาร",
+    "จำนวนหน้า / คำ",
+  ]);
+  const map = { ชื่อผู้สมัคร: "ชื่อ-นามสกุล", เบอร์โทร: "เบอร์โทรศัพท์", ภาษาเอกสาร: "ภาษาที่ใช้" };
   return rows
     .filter((r) => !skip.has(r.label))
-    .map((r) => ({ label: map[r.label] || r.label, value: r.value }));
+    .map((r) => {
+      const label = map[r.label] || r.label;
+      // Older saved scans: any Thai in the resume counts as a Thai document
+      const value = label === "ภาษาที่ใช้" && r.value === "ไทยและอังกฤษ" ? "ไทย" : r.value;
+      return { label, value };
+    });
 }
 
 export function mergeCandidateRows(info, form) {

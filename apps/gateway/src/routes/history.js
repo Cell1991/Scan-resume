@@ -1,6 +1,7 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import { ScanHistory } from "../models/ScanHistory.js";
+import { parseLimit } from "../utils/parseLimit.js";
 
 const router = Router();
 
@@ -62,7 +63,7 @@ router.get("/scans", async (req, res, next) => {
     const q = String(req.query.q || "").trim();
     const jobTitle = String(req.query.job_title || "").trim();
     const statusFilter = String(req.query.status || "").trim();
-    const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+    const limit = parseLimit(req.query.limit, 100, 500);
 
     const filter = {};
     if (statusFilter && VALID_STATUSES.has(statusFilter)) {

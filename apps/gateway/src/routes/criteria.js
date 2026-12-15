@@ -2,6 +2,7 @@ import axios from "axios";
 import { Router } from "express";
 import { config } from "../config.js";
 import { CatalogMeta, JobCriteria } from "../models/JobCriteria.js";
+import { parseLimit } from "../utils/parseLimit.js";
 
 const router = Router();
 
@@ -79,7 +80,7 @@ async function pullCatalogFromWorker(syncUat = false) {
 router.get("/criteria", async (req, res, next) => {
   try {
     const q = String(req.query.q || "").trim();
-    const limit = Math.max(1, Math.min(1000, Number(req.query.limit || 600)));
+    const limit = parseLimit(req.query.limit, 600, 1000);
 
     let totalCount = await JobCriteria.countDocuments();
     if (totalCount === 0) {
