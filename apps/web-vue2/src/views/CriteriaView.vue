@@ -250,7 +250,6 @@
                   class="inline-flex cursor-pointer items-center gap-1.5 py-1.5 pl-2.5 pr-1 outline-none"
                   @click="toggleMustHave(skill)"
                 >
-                  <Star :class="['size-3', isMust(skill) ? 'fill-white text-white' : 'text-accent/60']" aria-hidden="true" />
                   {{ skill }}
                 </button>
                 <button
@@ -344,7 +343,7 @@
 </template>
 
 <script>
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Star, Trash2, X } from "lucide-vue";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X } from "lucide-vue";
 import TwSelect from "@/components/ui/TwSelect.vue";
 import {
   createCompanyCriteria,
@@ -371,7 +370,7 @@ const lower = (s) => (s || "").toLowerCase();
 
 export default {
   name: "CriteriaView",
-  components: { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Star, Trash2, X, TwSelect },
+  components: { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X, TwSelect },
   data() {
     return {
       card: CARD,
