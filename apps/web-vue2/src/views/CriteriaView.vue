@@ -44,16 +44,6 @@
         </button>
       </div>
 
-      <TwSelect
-        v-if="profiles.length > 0"
-        size="sm"
-        :searchable="false"
-        aria-label="กรองตามสายงาน"
-        :value="selectedCategory"
-        :options="categoryFilterOptions"
-        @change="(v) => (selectedCategory = v)"
-      />
-
       <p v-if="syncError" role="alert" class="text-xs text-bad">{{ syncError }}</p>
 
       <div v-if="loadingCatalog" class="flex flex-col gap-2 py-2">
@@ -344,7 +334,6 @@
 
 <script>
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X } from "lucide-vue";
-import TwSelect from "@/components/ui/TwSelect.vue";
 import {
   createCompanyCriteria,
   deleteCompanyCriteria,
@@ -370,7 +359,7 @@ const lower = (s) => (s || "").toLowerCase();
 
 export default {
   name: "CriteriaView",
-  components: { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X, TwSelect },
+  components: { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X },
   data() {
     return {
       card: CARD,
@@ -405,29 +394,6 @@ export default {
     },
     mustCount() {
       return (this.activeProfile?.hardSkills || []).filter((s) => this.mustSet.has(lower(s))).length;
-    },
-    categoryStats() {
-      const counts = new Map();
-      for (const p of this.profiles) {
-        const cat = p.category || "อื่นๆ";
-        counts.set(cat, (counts.get(cat) || 0) + 1);
-      }
-      const list = [];
-      for (const name of JOB_CATEGORY_ORDER) {
-        const c = counts.get(name);
-        if (c) {
-          list.push({ name, count: c });
-          counts.delete(name);
-        }
-      }
-      for (const [name, c] of counts.entries()) list.push({ name, count: c });
-      return list;
-    },
-    categoryFilterOptions() {
-      return [
-        { value: "", label: `ทุกสายงาน (${this.profiles.length})` },
-        ...this.categoryStats.map((c) => ({ value: c.name, label: `${c.name} (${c.count})` })),
-      ];
     },
     groupedRoles() {
       const q = this.roleSearch.trim().toLowerCase();
