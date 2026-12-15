@@ -1,8 +1,11 @@
 <template>
-  <v-app-bar app flat color="#ffffff" height="64" class="no-print border-b" style="border-bottom: 1px solid #e3e5ea !important">
-    <div class="d-flex align-center justify-space-between mx-auto px-2" style="width: 100%; max-width: 1640px">
-      <router-link to="/" class="d-flex align-center text-decoration-none" style="gap: 10px">
-        <svg viewBox="0 0 64 64" width="38" height="38" fill="none" aria-hidden="true">
+  <header class="no-print" style="background: #ffffff; border-bottom: 1px solid #e3e5ea">
+    <div
+      class="mx-auto d-flex flex-wrap align-center justify-space-between px-6 px-sm-8"
+      style="max-width: 1640px; padding-top: 14px; padding-bottom: 14px; gap: 16px"
+    >
+      <router-link to="/" class="d-flex align-center text-decoration-none" style="gap: 12px">
+        <svg viewBox="0 0 64 64" width="38" height="38" fill="none" style="flex-shrink: 0" aria-hidden="true">
           <defs>
             <radialGradient id="vue-inet-dot" cx="35%" cy="30%" r="70%">
               <stop offset="0%" stop-color="#8EE43B" />
@@ -33,28 +36,25 @@
           <rect x="35" y="38.2" width="11.5" height="2.4" rx="1.2" fill="#5A6068" opacity="0.65" />
           <rect x="28.5" y="31.8" width="29" height="2.5" rx="1.25" fill="#48B824" />
         </svg>
-        <span class="font-weight-bold" style="font-size: 22px; letter-spacing: -0.02em">
+        <span class="font-weight-bold" style="font-size: 22px; letter-spacing: -0.02em; line-height: 1">
           <span style="color: #38A822">i</span><span style="color: #5A6068">Scan</span>
         </span>
       </router-link>
 
-      <div class="d-flex align-center" style="gap: 4px">
-        <v-btn
+      <nav class="d-flex flex-wrap align-center" style="gap: 4px">
+        <router-link
           v-for="item in navItems"
           :key="item.to"
           :to="item.to"
           exact
-          text
-          depressed
-          class="text-none font-weight-medium rounded-lg"
-          :color="$route.path === item.to ? 'primary' : '#4A4F5C'"
-          :style="$route.path === item.to ? 'background: #eef1fb; font-weight: 600;' : ''"
+          class="nav-pill text-decoration-none"
+          :class="{ 'nav-pill--active': $route.path === item.to }"
         >
           {{ item.label }}
-        </v-btn>
-      </div>
+        </router-link>
+      </nav>
     </div>
-  </v-app-bar>
+  </header>
 </template>
 
 <script>
@@ -63,7 +63,7 @@ export default {
   data() {
     return {
       navItems: [
-        { to: "/", label: "สแกน" },
+        { to: "/", label: "สแกนเรซูเม่" },
         { to: "/history", label: "ประวัติ" },
         { to: "/criteria", label: "ตั้งค่าเกณฑ์" },
       ],
@@ -71,3 +71,24 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.nav-pill {
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #4a4f5c;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.nav-pill:hover {
+  background-color: #f4f5f7;
+}
+
+.nav-pill--active {
+  background-color: #eef1fb !important;
+  color: #2347c8 !important;
+  font-weight: 600;
+}
+</style>

@@ -9,7 +9,7 @@
       </v-btn>
     </div>
 
-    <div class="d-flex flex-column flex-sm-row align-start" style="gap: 20px">
+    <div class="d-flex flex-column flex-sm-row align-start" style="gap: 56px">
       <!-- 3x4 Photo Frame -->
       <div
         class="d-flex align-center justify-center flex-shrink-0 overflow-hidden"
@@ -21,8 +21,11 @@
           alt="รูปผู้สมัคร"
           style="width: 100%; height: 100%; object-fit: cover"
         />
-        <div v-else class="d-flex flex-column align-center" style="color: #5d6270">
-          <v-icon size="42" color="#5d6270">mdi-account-outline</v-icon>
+        <div v-else class="d-flex flex-column align-center" style="gap: 4px; color: #5d6270" title="ยังไม่มีรูปจากเรซูเม่">
+          <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="5" />
+            <path d="M20 21a8 8 0 0 0-16 0" />
+          </svg>
           <span style="font-size: 11px">ไม่มีรูป</span>
         </div>
       </div>
@@ -36,7 +39,7 @@
       </div>
     </div>
 
-    <!-- Education & Work History -->
+    <!-- Education & Work History (full width below photo) -->
     <div v-if="form || profile" class="mt-5 pt-4" style="border-top: 1px solid #eef0f3">
       <section v-if="profile" class="mb-4">
         <h3 class="font-weight-bold mb-3" style="font-size: 15px; color: #14161c">ประวัติการศึกษา</h3>
@@ -77,12 +80,21 @@
       >
         <h3 class="font-weight-bold mb-3" style="font-size: 15px; color: #14161c">ประวัติการทำงาน</h3>
         <p v-if="jobs.length === 0" class="mb-0 text-body-2 font-weight-medium">ไม่พบ</p>
-        <div v-else class="info-grid">
-          <div v-for="(w, i) in jobs" :key="i" class="info-pair">
-            <span class="info-label tabular-nums">{{ periodText(w.start, w.end) }}</span>
-            <div class="info-value">
-              <div>{{ w.position || "ไม่ระบุตำแหน่ง" }}</div>
-              <div v-if="w.company" style="color: #5d6270; font-weight: 400">{{ w.company }}</div>
+        <div v-else class="work-rows">
+          <div v-for="(pair, pIdx) in jobPairs" :key="pIdx" class="edu-row work-row-item">
+            <div class="info-label tabular-nums">{{ periodText(pair[0].start, pair[0].end) }}</div>
+            <div class="edu-left-pair">
+              <div class="info-value">
+                <div>{{ pair[0].position || "ไม่ระบุตำแหน่ง" }}</div>
+                <div v-if="pair[0].company" style="color: #5d6270; font-weight: 400">{{ pair[0].company }}</div>
+              </div>
+              <div v-if="pair[1]" class="info-label tabular-nums">
+                {{ periodText(pair[1].start, pair[1].end) }}
+              </div>
+            </div>
+            <div v-if="pair[1]" class="info-value">
+              <div>{{ pair[1].position || "ไม่ระบุตำแหน่ง" }}</div>
+              <div v-if="pair[1].company" style="color: #5d6270; font-weight: 400">{{ pair[1].company }}</div>
             </div>
           </div>
         </div>
@@ -120,6 +132,13 @@ export default {
     jobs() {
       return this.form?.work_history || [];
     },
+    jobPairs() {
+      const pairs = [];
+      for (let i = 0; i < this.jobs.length; i += 2) {
+        pairs.push([this.jobs[i], this.jobs[i + 1] || null]);
+      }
+      return pairs;
+    },
   },
   methods: {
     periodText,
@@ -143,7 +162,7 @@ export default {
 .info-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 8px 16px;
+  gap: 10px 28px;
   font-size: 14px;
 }
 @media (min-width: 960px) {
@@ -154,8 +173,17 @@ export default {
 .info-pair {
   display: grid;
   grid-template-columns: 118px minmax(0, 1fr);
-  gap: 12px;
+  gap: 14px;
   align-items: start;
+}
+.work-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.work-row-item {
+  border-bottom: none !important;
+  padding: 4px 0 !important;
 }
 .info-label {
   color: #5d6270;
@@ -186,8 +214,8 @@ export default {
 }
 @media (min-width: 960px) {
   .edu-row {
-    grid-template-columns: 118px minmax(0, 1fr) minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: 140px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 28px;
   }
 }
 .edu-left-pair {

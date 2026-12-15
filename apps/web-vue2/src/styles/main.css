@@ -5,6 +5,7 @@
   --color-page: #f4f5f7;
   --color-line: #e3e5ea;
   --color-line-soft: #eef0f3;
+  --color-field: #cdd1da;
   --color-track: #e9ecf4;
   --color-accent: #2347c8;
   --color-accent-dark: #16308f;
@@ -17,12 +18,99 @@
   --color-bad: #b42318;
 }
 
+html {
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+html,
+body,
+.v-application,
+.v-application .headline,
+.v-application .title,
+.v-application .subtitle-1,
+.v-application .subtitle-2,
+.v-application .body-1,
+.v-application .body-2,
+.v-application .caption,
+.v-application .overline,
+.v-application .text-h1,
+.v-application .text-h2,
+.v-application .text-h3,
+.v-application .text-h4,
+.v-application .text-h5,
+.v-application .text-h6,
+.v-application .text-subtitle-1,
+.v-application .text-subtitle-2,
+.v-application .text-body-1,
+.v-application .text-body-2,
+.v-application .text-caption,
+.v-application .text-overline,
+.v-application .v-btn,
+.v-application .v-chip,
+.v-application .v-input,
+.v-application .v-select,
+.v-application .v-list-item,
+.v-application .v-card {
+  font-family: "Plus Jakarta Sans", "Anuphan", system-ui, sans-serif !important;
+  color: var(--color-ink);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
 html,
 body,
 .v-application {
-  font-family: "Plus Jakarta Sans", "Anuphan", system-ui, sans-serif !important;
   background-color: var(--color-page) !important;
-  color: var(--color-ink);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Clean, minimal light-mode scrollbars replacing Windows Chrome's heavy dark track */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-color: rgba(15, 23, 42, 0.18);
+  background-clip: padding-box;
+  transition: background-color 150ms ease;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(15, 23, 42, 0.32);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: rgba(15, 23, 42, 0.45);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .iscan-card {
@@ -36,6 +124,184 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* Clean Next.js-matching button & control primitives */
+.v-application a.nx-btn,
+.nx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+  color: var(--color-ink-2) !important;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 100ms ease;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.v-application a.nx-btn:hover:not(:disabled),
+.nx-btn:hover:not(:disabled) {
+  background: var(--color-page);
+}
+
+.nx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.v-application a.nx-btn-primary,
+.nx-btn-primary {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.v-application a.nx-btn-primary:hover:not(:disabled),
+.nx-btn-primary:hover:not(:disabled) {
+  background: var(--color-accent-dark);
+  color: #ffffff !important;
+}
+
+.v-application a.nx-btn-soft,
+.nx-btn-soft {
+  border-color: rgba(35, 71, 200, 0.2);
+  background: rgba(238, 241, 251, 0.78);
+  color: var(--color-accent) !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(35, 71, 200, 0.05);
+}
+
+.v-application a.nx-btn-soft:hover:not(:disabled),
+.nx-btn-soft:hover:not(:disabled) {
+  border-color: rgba(35, 71, 200, 0.35);
+  background: var(--color-accent-soft);
+  color: var(--color-accent) !important;
+}
+
+.nx-btn-dashed {
+  border: 1px dashed rgba(0, 0, 0, 0.2);
+  background: #ffffff;
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.nx-btn-dashed:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.nx-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.nx-btn-ghost:hover:not(:disabled) {
+  background: rgba(253, 236, 236, 0.65);
+  color: var(--color-bad);
+}
+
+.nx-btn-ok {
+  border-color: transparent;
+  background: var(--color-ok-bg);
+  color: var(--color-ok);
+  font-weight: 600;
+  cursor: default;
+}
+
+/* Segmented pill tab strip */
+.nx-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.045);
+}
+
+.nx-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.nx-tab:hover {
+  color: var(--color-ink);
+}
+
+.nx-tab--active {
+  background: #ffffff;
+  color: var(--color-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Soft input shell replacing heavy Vuetify outlined boxes where needed */
+.nx-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #ffffff;
+  color: var(--color-ink);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.nx-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgba(35, 71, 200, 0.12);
+}
+
+.nx-input::placeholder {
+  color: var(--color-muted);
+}
+
+/* Soften Vuetify 2 default dark outlines across History & Criteria views */
+.v-btn.v-btn--outlined {
+  border-color: rgba(0, 0, 0, 0.11) !important;
+  color: var(--color-ink-2) !important;
+}
+
+.v-btn.v-btn--outlined:hover {
+  background-color: var(--color-page) !important;
+}
+
+.v-text-field--outlined fieldset {
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  border-radius: 10px !important;
+}
+
+.v-text-field--outlined.v-input--is-focused fieldset {
+  border-color: var(--color-accent) !important;
+  border-width: 1.5px !important;
+}
+
+.print-only {
+  display: none;
+}
+
 @page {
   size: A4 portrait;
   margin: 0;
@@ -46,21 +312,27 @@ body,
   body,
   .v-application,
   .v-application--wrap,
-  .v-main {
+  .v-main,
+  .v-main__wrap,
+  .app-main-container {
     background: #ffffff !important;
     color: #14161c !important;
+    max-width: none !important;
     padding: 0 !important;
     margin: 0 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
+  .v-application .no-print,
+  .v-application .screen-only,
   .no-print,
   .screen-only,
   .v-app-bar {
     display: none !important;
   }
 
+  .v-application .print-only,
   .print-only {
     display: block !important;
   }

@@ -1,115 +1,221 @@
 <template>
   <div>
-    <h1 class="no-print font-weight-bold mb-5" style="font-size: 24px; color: #14161c">
-      สแกนเอกสารประวัติผู้สมัครงาน
+    <h1 class="no-print mb-5 font-weight-bold" style="font-size: 24px; letter-spacing: -0.02em; color: #14161c">
+      สแกนเรซูเม่
     </h1>
 
     <div class="scanner-layout">
       <!-- LEFT SIDEBAR -->
-      <aside class="no-print iscan-card pa-4">
+      <aside class="no-print iscan-card scanner-sidebar">
         <!-- Empty state -->
-        <div v-if="entries.length === 0">
+        <div v-if="entries.length === 0" class="d-flex flex-column" style="gap: 14px">
           <div
-            class="d-flex flex-column align-center justify-center text-center pa-6"
-            style="border: 1.5px dashed #cdd1da; border-radius: 14px; background: #fafbfd; cursor: pointer"
-            @dragover.prevent
+            class="dropzone"
+            :class="{ 'dropzone--active': dragging }"
+            @dragenter.prevent="dragging = true"
+            @dragover.prevent="dragging = true"
+            @dragleave.prevent="dragging = false"
             @drop.prevent="onDrop"
             @click="$refs.fileInput.click()"
           >
-            <v-icon size="32" color="primary" class="mb-2">mdi-upload-outline</v-icon>
-            <div class="font-weight-bold" style="font-size: 14px">ลากไฟล์มาวาง หรือคลิกเพื่อเลือก</div>
-            <div style="font-size: 12px; color: #5d6270" class="mt-1">
-              PDF, DOCX หรือรูปภาพ · สูงสุด 30 ไฟล์
+            <svg
+              viewBox="0 0 24 24"
+              width="28"
+              height="28"
+              fill="none"
+              stroke="#5d6270"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              style="margin-bottom: 8px"
+              aria-hidden="true"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <div style="font-size: 13.5px; font-weight: 600; color: #14161c">เลือกหรือวางไฟล์เรซูเม่</div>
+            <div style="font-size: 12px; color: #5d6270; margin-top: 3px">
+              PDF, DOCX, รูปภาพ · สูงสุด 30 ไฟล์
             </div>
           </div>
 
-          <div class="mt-4">
-            <div class="text-caption font-weight-medium mb-1" style="color: #5d6270">ตำแหน่งที่ใช้สแกนเริ่มต้น</div>
-            <v-autocomplete
-              v-model="defaultProfileId"
-              :items="profiles"
-              item-text="jobTitle"
-              item-value="id"
-              outlined
-              dense
-              hide-details
-              placeholder="เลือกตำแหน่งงาน..."
+          <div class="d-flex flex-column" style="gap: 6px">
+            <span style="font-size: 12px; font-weight: 500; color: #5d6270">ตำแหน่ง</span>
+            <RolePicker
+              :value="defaultProfileId"
+              :options="profileOptions"
+              :disabled="profiles.length === 0"
+              aria-label="เลือกตำแหน่งเริ่มต้น"
+              placeholder="กำลังโหลดตำแหน่งงาน…"
+              @change="onChangeDefaultProfile"
             />
           </div>
         </div>
 
-        <!-- Populated list -->
-        <div v-else>
-          <div class="d-flex align-center mb-3" style="gap: 6px">
-            <v-btn outlined small class="flex-grow-1 rounded-lg text-none" @click="$refs.fileInput.click()">
-              <v-icon left small>mdi-plus</v-icon> เพิ่มไฟล์
-            </v-btn>
-            <v-btn outlined small class="rounded-lg text-none" @click="$store.commit('SORT_BY_SCORE')">
-              <v-icon left small color="primary">mdi-sort-descending</v-icon> เรียงคะแนน
-            </v-btn>
-            <v-btn text small color="grey darken-1" class="text-none" @click="$store.commit('CLEAR_ALL')">
+        <!-- Populated queue -->
+        <div v-else class="d-flex flex-column" style="gap: 12px">
+          <div class="d-flex align-center" style="gap: 8px">
+            <button
+              type="button"
+              class="nx-btn nx-btn-dashed flex-grow-1"
+              style="height: 36px"
+              @dragenter.prevent="dragging = true"
+              @dragover.prevent="dragging = true"
+              @dragleave.prevent="dragging = false"
+              @drop.prevent="onDrop"
+              @click="$refs.fileInput.click()"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              เพิ่มไฟล์
+            </button>
+
+            <button
+              v-if="hasMultipleDone"
+              type="button"
+              class="nx-btn nx-btn-soft"
+              style="height: 36px"
+              title="เรียงลำดับตามคะแนนสูงสุด"
+              @click="$store.commit('SORT_BY_SCORE')"
+            >
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+                <rect x="2.5" y="4.5" width="8.5" height="2" rx="1" fill="currentColor" />
+                <rect x="2.5" y="9" width="6.2" height="2" rx="1" fill="currentColor" fill-opacity="0.82" />
+                <rect x="2.5" y="13.5" width="4" height="2" rx="1" fill="currentColor" fill-opacity="0.6" />
+                <path
+                  d="M14.75 4.75V15.25M14.75 15.25L12.1 12.6M14.75 15.25L17.4 12.6"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              เรียงคะแนน
+            </button>
+
+            <button
+              type="button"
+              class="nx-btn nx-btn-ghost"
+              style="height: 36px; padding: 0 10px"
+              :disabled="isScanningAny"
+              @click="clearAll"
+            >
               ล้าง
-            </v-btn>
+            </button>
           </div>
 
-          <div class="d-flex flex-column" style="gap: 8px; max-height: 64vh; overflow-y: auto">
+          <div class="d-flex flex-column" style="gap: 8px; max-height: 62vh; overflow-y: auto; padding: 2px">
             <div
               v-for="(entry, idx) in entries"
               :key="entry.id"
-              class="pa-3 rounded-xl"
-              :style="selectedEntry && selectedEntry.id === entry.id
-                ? 'background: #eef1fb; border: 1px solid rgba(35,71,200,0.28); cursor: pointer'
-                : 'background: #fafbfd; border: 1px solid #eef0f3; cursor: pointer'"
-              @click="$store.commit('SET_SELECTED_ID', entry.id)"
+              role="button"
+              tabindex="0"
+              class="cand-card"
+              :class="{ 'cand-card--active': isHighlighted(entry.id) }"
+              @click="handleCardClick($event, entry.id)"
+              @keydown.enter.prevent="selectSingle(entry.id)"
             >
-              <div class="d-flex align-center justify-space-between mb-2" style="gap: 8px">
-                <div class="d-flex align-center" style="min-width: 0; flex: 1; gap: 6px">
-                  <span class="text-caption font-weight-bold" style="color: #5d6270">{{ idx + 1 }}</span>
-                  <span class="text-truncate font-weight-semibold" style="font-size: 13.5px">
-                    {{ displayName(entry) }}
-                  </span>
-                </div>
-                <v-chip
+              <div class="d-flex align-center" style="gap: 8px">
+                <button
+                  v-if="entries.length >= 2"
+                  type="button"
+                  class="rank-badge"
+                  :class="{
+                    'rank-badge--multi': isMultiChecked(entry.id),
+                    'rank-badge--active': !isMultiChecked(entry.id) && isHighlighted(entry.id),
+                  }"
+                  :aria-label="`เลือก ${displayName(entry)}`"
+                  :aria-pressed="isMultiChecked(entry.id) ? 'true' : 'false'"
+                  title="คลิกเพื่อเลือกหลายรายการ"
+                  @click.stop.prevent="handleRankBadgeClick($event, entry.id)"
+                >
+                  {{ idx + 1 }}
+                </button>
+
+                <span
+                  class="text-truncate flex-grow-1"
+                  style="font-size: 13.5px; font-weight: 600; min-width: 0"
+                  :style="{ color: isHighlighted(entry.id) ? '#16308f' : '#14161c' }"
+                >
+                  {{ displayName(entry) }}
+                </span>
+
+                <span
                   v-if="entry.status === 'done' && entry.report"
-                  x-small
-                  label
-                  class="font-weight-bold tabular-nums"
-                  :color="scoreChipBg(entry.report.score)"
-                  :text-color="scoreChipText(entry.report.score)"
+                  class="score-pill tabular-nums"
+                  :style="scorePillStyle(entry.report.score, isHighlighted(entry.id))"
                 >
                   {{ entry.report.score }}
-                </v-chip>
-                <v-progress-circular v-else-if="entry.status === 'scanning'" indeterminate size="16" width="2" color="primary" />
-                <v-btn icon x-small @click.stop="$store.commit('REMOVE_ENTRY', entry.id)">
-                  <v-icon x-small>mdi-close</v-icon>
-                </v-btn>
+                </span>
+                <span v-else-if="entry.status === 'scanning'" class="spinner-sm" aria-hidden="true" />
+                <span v-else-if="entry.status === 'error'" style="font-size: 12px; font-weight: 600; color: #b42318">
+                  ผิดพลาด
+                </span>
+
+                <button
+                  type="button"
+                  class="remove-btn"
+                  :disabled="entry.status === 'scanning'"
+                  aria-label="ลบไฟล์"
+                  @click.stop="removeEntry(entry.id)"
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
               </div>
 
-              <v-autocomplete
-                :value="entry.criteriaId"
-                :items="profiles"
-                item-text="jobTitle"
-                item-value="id"
-                outlined
-                dense
-                hide-details
-                background-color="#ffffff"
-                @click.stop
-                @change="(pid) => onChangeEntryCriteria(entry.id, pid)"
-              />
+              <div class="d-flex align-center justify-space-between" style="gap: 8px" @click.stop>
+                <RolePicker
+                  size="sm"
+                  tone="tonal"
+                  :selected-card="isHighlighted(entry.id)"
+                  custom-class="flex-grow-1"
+                  :value="entryCriteriaId(entry)"
+                  :options="profileOptions"
+                  :disabled="entry.status === 'scanning' || profiles.length === 0"
+                  :aria-label="`ตำแหน่งสำหรับ ${displayName(entry)}`"
+                  :placeholder="entry.jobTitle || 'เลือกตำแหน่ง…'"
+                  @change="(pid) => onChangeEntryCriteria(entry.id, pid)"
+                />
+                <span
+                  class="tabular-nums"
+                  style="font-size: 12px; flex-shrink: 0"
+                  :style="{ color: isHighlighted(entry.id) ? 'rgba(22,48,143,0.8)' : '#5d6270' }"
+                >
+                  <template v-if="entry.status === 'done' && mustTotal(entry) > 0">
+                    {{ mustMatched(entry) }}/{{ mustTotal(entry) }}
+                  </template>
+                  <template v-else-if="entry.status !== 'done'">
+                    {{ formatBytes(entry.size) }}
+                  </template>
+                </span>
+              </div>
             </div>
           </div>
 
-          <v-btn
-            block
-            outlined
-            class="mt-3 rounded-xl text-none font-weight-medium"
-            :loading="isScanningAny"
+          <button
+            type="button"
+            class="nx-btn w-100"
+            style="height: 36px; font-weight: 500; background: #fafbfd"
+            :disabled="isScanningAny"
             @click="$store.dispatch('rescanAll')"
           >
-            <v-icon left small>mdi-refresh</v-icon> สแกนซ้ำ
-          </v-btn>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            สแกนซ้ำ
+          </button>
         </div>
+
+        <p v-if="fileError" class="mt-3 mb-0" style="font-size: 12px; font-weight: 500; color: #b42318">
+          {{ fileError }}
+        </p>
 
         <input
           ref="fileInput"
@@ -119,48 +225,49 @@
           style="display: none"
           @change="onFilePick"
         />
-
-        <v-alert v-if="fileError" type="error" dense text class="mt-3 mb-0">
-          {{ fileError }}
-        </v-alert>
       </aside>
 
-      <!-- RIGHT PANEL -->
+      <!-- RIGHT DETAIL -->
       <section style="min-width: 0">
         <div
           v-if="!selectedEntry"
-          class="iscan-card d-flex flex-column align-center justify-center text-center pa-12"
-          style="min-height: 360px"
+          class="iscan-card d-flex flex-column align-center justify-center text-center"
+          style="min-height: 260px; padding: 48px"
         >
-          <v-icon size="42" color="#cdd1da" class="mb-3">mdi-file-search-outline</v-icon>
-          <div class="font-weight-bold mb-1" style="font-size: 16px">พร้อมวิเคราะห์เรซูเม่</div>
-          <div class="text-body-2" style="color: #5d6270">
-            เลือกไฟล์เรซูเม่จากด้านซ้าย ระบบจะสแกนข้อมูล ดึงรูป และเทียบเกณฑ์ให้อัตโนมัติ
+          <div style="font-size: 15px; font-weight: 600; color: #14161c">ยังไม่ได้เลือกไฟล์เรซูเม่</div>
+          <div style="font-size: 13.5px; color: #5d6270; margin-top: 4px">
+            เลือกไฟล์ทางซ้ายเพื่อเริ่มประเมินผู้สมัคร
           </div>
         </div>
 
         <div
           v-else-if="selectedEntry.status === 'scanning' || selectedEntry.status === 'pending'"
-          class="iscan-card d-flex flex-column align-center justify-center pa-12"
-          style="min-height: 320px"
+          class="iscan-card d-flex flex-column align-center justify-center text-center"
+          style="min-height: 260px; padding: 48px"
         >
-          <v-progress-circular indeterminate color="primary" size="36" class="mb-3" />
-          <div class="text-body-2 font-weight-medium">กำลังวิเคราะห์ {{ selectedEntry.name }}…</div>
+          <v-progress-circular indeterminate size="28" width="2.5" color="primary" class="mb-3" />
+          <div style="font-size: 15px; font-weight: 600; color: #14161c">
+            กำลังอ่านและประเมิน {{ selectedEntry.name }}…
+          </div>
         </div>
 
-        <v-alert v-else-if="selectedEntry.status === 'error'" type="error" outlined class="rounded-xl">
-          ไม่สามารถวิเคราะห์ {{ selectedEntry.name }} ได้: {{ selectedEntry.error }}
-        </v-alert>
+        <div
+          v-else-if="selectedEntry.status === 'error'"
+          class="iscan-card d-flex flex-column align-center justify-center text-center"
+          style="min-height: 260px; padding: 48px"
+        >
+          <div style="font-size: 15px; font-weight: 600; color: #b42318">ไม่สามารถวิเคราะห์ไฟล์นี้ได้</div>
+          <div style="font-size: 13.5px; color: #5d6270; margin-top: 4px">{{ selectedEntry.error }}</div>
+        </div>
 
         <ScanResults
-          v-else-if="selectedEntry.status === 'done' && selectedEntry.report"
-          :key="selectedEntry.id"
+          v-else-if="selectedEntry.report"
           :report="selectedEntry.report"
           :filename="selectedEntry.name"
           :job-title="selectedEntry.jobTitle"
-          :file-url="getFileUrl(selectedEntry.id)"
+          :file-url="previewUrl"
           :initial-save-status="selectedEntry.saveStatus"
-          @saved="(st) => $store.commit('UPDATE_ENTRY', { id: selectedEntry.id, patch: { saveStatus: st } })"
+          @saved="(s) => (selectedEntry.saveStatus = s)"
           @select-recommended-job="onSelectRecommendedJob"
         />
       </section>
@@ -169,86 +276,187 @@
 </template>
 
 <script>
+import { mapGetters, mapState } from "vuex";
 import ScanResults from "@/components/scanner/ScanResults.vue";
+import RolePicker from "@/components/ui/RolePicker.vue";
 
 export default {
   name: "ScannerView",
-  components: { ScanResults },
+  components: { ScanResults, RolePicker },
+  data() {
+    return {
+      dragging: false,
+      multiSelectedIds: [],
+      lastAnchorId: null,
+    };
+  },
   computed: {
-    profiles() {
-      return this.$store.state.profiles;
+    ...mapState(["entries", "profiles", "fileError"]),
+    ...mapGetters(["selectedEntry", "defaultProfile", "isScanningAny"]),
+    defaultProfileId() {
+      return this.$store.state.defaultProfileId || "";
     },
-    defaultProfileId: {
-      get() {
-        return this.$store.state.defaultProfileId;
-      },
-      set(val) {
-        this.$store.commit("SET_DEFAULT_PROFILE_ID", val);
-      },
+    profileOptions() {
+      return this.profiles.map((p) => ({
+        value: p.id,
+        label: p.jobTitle,
+        category: p.category || "อื่นๆ",
+      }));
     },
-    entries() {
-      return this.$store.state.entries;
+    hasMultipleDone() {
+      return this.entries.filter((e) => e.status === "done" && e.report).length >= 2;
     },
-    selectedEntry() {
-      return this.$store.getters.selectedEntry;
+    previewUrl() {
+      if (!this.selectedEntry) return null;
+      return this.$store.getters.getFileUrl(this.selectedEntry.id);
     },
-    isScanningAny() {
-      return this.$store.getters.isScanningAny;
-    },
-    fileError() {
-      return this.$store.state.fileError;
+    activeMultiIds() {
+      const idSet = new Set(this.entries.map((e) => e.id));
+      return this.multiSelectedIds.filter((id) => idSet.has(id));
     },
   },
+  mounted() {
+    document.addEventListener("keydown", this.onGlobalKeyDown, true);
+  },
+  beforeDestroy() {
+    document.removeEventListener("keydown", this.onGlobalKeyDown, true);
+  },
   methods: {
-    getFileUrl(id) {
-      return this.$store.getters.getFileUrl(id);
+    isMultiChecked(id) {
+      return this.activeMultiIds.includes(id);
+    },
+    isHighlighted(id) {
+      if (this.isMultiChecked(id)) return true;
+      return this.activeMultiIds.length === 0 && this.selectedEntry && this.selectedEntry.id === id;
     },
     displayName(entry) {
-      const row = entry.report?.info?.find((r) => r.label === "ชื่อผู้สมัคร");
-      if (row?.value && row.value !== "ไม่พบในส่วนหัว") return row.value;
+      if (entry.report && Array.isArray(entry.report.info)) {
+        const row = entry.report.info.find((r) => r.label === "ชื่อผู้สมัคร");
+        if (row && row.value && row.value !== "ไม่พบในส่วนหัว") return row.value;
+      }
       return entry.name;
     },
-    scoreChipBg(score) {
-      if (score >= 75) return "#e6f4ea";
-      if (score >= 55) return "#eef1fb";
-      return "#fff1e5";
+    mustMatched(entry) {
+      return entry.report?.hrDecision?.must_have_matched?.length || 0;
     },
-    scoreChipText(score) {
-      if (score >= 75) return "#1e6b34";
-      if (score >= 55) return "#2347c8";
-      return "#9a4a06";
+    mustTotal(entry) {
+      const d = entry.report?.hrDecision;
+      return d ? (d.must_have_matched?.length || 0) + (d.must_have_missing?.length || 0) : 0;
+    },
+    entryCriteriaId(entry) {
+      if (this.profiles.some((p) => p.id === entry.criteriaId)) return entry.criteriaId;
+      const byTitle = this.profiles.find(
+        (p) => p.jobTitle.trim().toLowerCase() === (entry.jobTitle || "").trim().toLowerCase()
+      );
+      return byTitle ? byTitle.id : this.defaultProfileId;
+    },
+    formatBytes(b) {
+      return b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
+    },
+    scorePillStyle(score, active) {
+      if (score >= 75) return active ? "background:#1e6b34;color:#ffffff" : "background:#e6f4ea;color:#1e6b34";
+      if (score >= 55) return active ? "background:#2347c8;color:#ffffff" : "background:#eef1fb;color:#2347c8";
+      return active ? "background:#9a4a06;color:#ffffff" : "background:#fff1e5;color:#9a4a06";
+    },
+    selectSingle(entryId) {
+      if (this.activeMultiIds.length > 0) this.multiSelectedIds = [];
+      this.lastAnchorId = entryId;
+      this.$store.commit("SET_SELECTED_ID", entryId);
+    },
+    toggleMultiSelect(entryId) {
+      const clean = [...this.activeMultiIds];
+      if (clean.includes(entryId)) {
+        this.multiSelectedIds = clean.filter((id) => id !== entryId);
+      } else if (clean.length === 0 && this.selectedEntry && this.selectedEntry.id !== entryId) {
+        this.multiSelectedIds = [this.selectedEntry.id, entryId];
+      } else {
+        this.multiSelectedIds = [...clean, entryId];
+      }
+      this.lastAnchorId = entryId;
+      this.$store.commit("SET_SELECTED_ID", entryId);
+    },
+    selectContiguousRange(targetId) {
+      const anchor = this.lastAnchorId || (this.selectedEntry && this.selectedEntry.id);
+      if (!anchor) return false;
+      const i1 = this.entries.findIndex((e) => e.id === anchor);
+      const i2 = this.entries.findIndex((e) => e.id === targetId);
+      if (i1 === -1 || i2 === -1) return false;
+      const start = Math.min(i1, i2);
+      const end = Math.max(i1, i2);
+      this.multiSelectedIds = this.entries.slice(start, end + 1).map((e) => e.id);
+      this.$store.commit("SET_SELECTED_ID", targetId);
+      return true;
+    },
+    handleRankBadgeClick(e, entryId) {
+      if (e.shiftKey && this.selectContiguousRange(entryId)) return;
+      this.toggleMultiSelect(entryId);
+    },
+    handleCardClick(e, entryId) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        this.toggleMultiSelect(entryId);
+        return;
+      }
+      if (e.shiftKey) {
+        e.preventDefault();
+        if (this.selectContiguousRange(entryId)) return;
+      }
+      this.selectSingle(entryId);
+    },
+    onGlobalKeyDown(e) {
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyA" || e.key.toLowerCase() === "a" || e.key === "ฟ")) {
+        if (this.entries.length >= 2) {
+          e.preventDefault();
+          if (this.activeMultiIds.length === this.entries.length) {
+            this.multiSelectedIds = [];
+          } else {
+            this.multiSelectedIds = this.entries.map((item) => item.id);
+            this.lastAnchorId = this.entries[0].id;
+          }
+        }
+      }
+    },
+    clearAll() {
+      this.multiSelectedIds = [];
+      this.$store.commit("CLEAR_ALL");
+    },
+    removeEntry(id) {
+      this.multiSelectedIds = this.multiSelectedIds.filter((x) => x !== id);
+      this.$store.commit("REMOVE_ENTRY", id);
     },
     onFilePick(e) {
-      const files = e.target.files;
-      if (files && files.length) {
-        this.$store.dispatch("addAndScanFiles", files);
-      }
+      const files = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = "";
+      if (files.length) this.$store.dispatch("addAndScanFiles", files);
     },
     onDrop(e) {
-      const files = e.dataTransfer?.files;
-      if (files && files.length) {
-        this.$store.dispatch("addAndScanFiles", files);
-      }
+      this.dragging = false;
+      const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+      if (files.length) this.$store.dispatch("addAndScanFiles", files);
     },
-    onChangeEntryCriteria(entryId, profileId) {
-      const prof = this.profiles.find((p) => p.id === profileId);
-      if (prof) {
-        this.$store.dispatch("setEntryCriteria", { entryId, profile: prof });
+    onChangeDefaultProfile(id) {
+      this.$store.commit("SET_DEFAULT_PROFILE_ID", id);
+    },
+    async onChangeEntryCriteria(entryId, pid) {
+      const prof = this.profiles.find((p) => p.id === pid);
+      if (!prof) return;
+      if (this.isMultiChecked(entryId) && this.activeMultiIds.length >= 2) {
+        for (const id of this.activeMultiIds) {
+          await this.$store.dispatch("setEntryCriteria", { entryId: id, profile: prof });
+        }
+      } else {
+        await this.$store.dispatch("setEntryCriteria", { entryId, profile: prof });
       }
     },
     onSelectRecommendedJob(job) {
       if (!this.selectedEntry) return;
-      const target =
+      const prof =
         this.profiles.find((p) => p.id === job.job_id) ||
-        this.profiles.find(
-          (p) => p.jobTitle.trim().toLowerCase() === (job.position || "").trim().toLowerCase()
-        );
-      if (target) {
-        this.$store.dispatch("setEntryCriteria", {
-          entryId: this.selectedEntry.id,
-          profile: target,
-        });
+        this.profiles.find((p) => p.jobTitle.trim().toLowerCase() === (job.position || "").trim().toLowerCase());
+      if (prof) {
+        this.$store.dispatch("setEntryCriteria", { entryId: this.selectedEntry.id, profile: prof });
       }
     },
   },
@@ -262,14 +470,145 @@ export default {
   gap: 24px;
   align-items: start;
 }
-@media (min-width: 1100px) {
+
+@media (min-width: 960px) {
   .scanner-layout {
-    grid-template-columns: 380px minmax(0, 1fr);
+    grid-template-columns: 320px minmax(0, 1fr);
   }
 }
+
+@media (min-width: 1280px) {
+  .scanner-layout {
+    grid-template-columns: 360px minmax(0, 1fr);
+  }
+}
+
 @media print {
   .scanner-layout {
-    display: block;
+    display: block !important;
+  }
+}
+
+.scanner-sidebar {
+  padding: 16px;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 16px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(0, 0, 0, 0.16);
+  background: rgba(244, 245, 247, 0.45);
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.dropzone:hover,
+.dropzone--active {
+  border-color: #2347c8;
+  background: rgba(238, 241, 251, 0.65);
+}
+
+.cand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(244, 245, 247, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.cand-card:hover {
+  background: rgba(244, 245, 247, 0.85);
+}
+
+.cand-card--active {
+  background: #edf2ff !important;
+  border-color: rgba(35, 71, 200, 0.42) !important;
+  box-shadow: 0 2px 10px rgba(35, 71, 200, 0.08);
+}
+
+.rank-badge {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.05);
+  color: #5d6270;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.rank-badge:hover {
+  background: rgba(35, 71, 200, 0.15);
+  color: #16308f;
+}
+
+.rank-badge--active {
+  background: rgba(35, 71, 200, 0.15);
+  color: #16308f;
+}
+
+.rank-badge--multi {
+  background: #2347c8 !important;
+  color: #ffffff !important;
+}
+
+.score-pill {
+  flex-shrink: 0;
+  border-radius: 8px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.remove-btn {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #5d6270;
+  cursor: pointer;
+}
+
+.remove-btn:hover:not(:disabled) {
+  background: #fdecec;
+  color: #b42318;
+}
+
+.spinner-sm {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 2px solid #2347c8;
+  border-top-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 </style>
