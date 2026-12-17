@@ -39,6 +39,21 @@
             class="flex-grow-1"
             @change="selectFilter"
           />
+          <button
+            type="button"
+            class="nx-btn flex-shrink-0"
+            style="height: 34px; padding: 0 10px; font-size: 12.5px"
+            :disabled="items.length === 0"
+            title="ส่งออกรายชื่อเป็นไฟล์ CSV สำหรับ Excel"
+            @click="exportCsv"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#2347c8" stroke-width="2" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            ส่งออก CSV
+          </button>
         </div>
 
         <div v-if="loading" class="text-center py-8" style="font-size: 13.5px; color: #5d6270">
@@ -204,6 +219,7 @@
 import ScanResults from "@/components/scanner/ScanResults.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import CustomSelect from "@/components/ui/CustomSelect.vue";
+import { downloadCsvFile } from "@/utils/exportTable";
 import {
   deleteScanHistory,
   getScanHistoryDetail,
@@ -359,6 +375,34 @@ export default {
     async openDetail(id) {
       this.selectedId = id;
       this.detail = await getScanHistoryDetail(id);
+    },
+    exportCsv() {
+      const multiSet = new Set(this.activeMultiIds);
+      const source =
+        this.activeMultiIds.length >= 2
+          ? this.items.filter((it) => multiSet.has(it.id))
+          : this.items;
+      const headers = [
+        "ชื่อผู้สมัคร",
+        "อีเมล",
+        "ตำแหน่งที่พิจารณา",
+        "คะแนน",
+        "สถานะ",
+        "หมายเหตุ HR",
+        "ไฟล์",
+        "วันที่บันทึก",
+      ];
+      const rows = source.map((it) => [
+        it.candidate_name,
+        it.email || "—",
+        it.job_title || "—",
+        it.score,
+        this.statusMeta(it.status).label,
+        it.notes || "",
+        it.filename || "",
+        this.formatDate(it.created_at),
+      ]);
+      downloadCsvFile(headers, rows, "iscan-candidates.csv");
     },
     async saveMeta() {
       if (!this.detail) return;

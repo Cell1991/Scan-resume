@@ -177,6 +177,8 @@ export default {
   top: calc(100% + 6px);
   left: 0;
   min-width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
   z-index: 60;
   padding: 4px;
   border-radius: 12px;

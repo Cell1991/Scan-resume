@@ -20,7 +20,14 @@
 
 html {
   scroll-behavior: smooth;
-  scrollbar-gutter: stable;
+  overflow-y: auto !important;
+}
+
+html.modal-open-lock,
+body.modal-open-lock {
+  overflow: hidden !important;
+  overflow-y: hidden !important;
+  overscroll-behavior: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

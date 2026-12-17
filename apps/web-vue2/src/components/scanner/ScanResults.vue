@@ -37,6 +37,18 @@
             <button
               type="button"
               class="nx-btn"
+              title="สร้างและแก้ไขข้อความติดต่อผู้สมัคร"
+              @click="inviteOpen = true"
+            >
+              <svg viewBox="0 0 24 24" width="14.5" height="14.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              ข้อความนัดสัมภาษณ์
+            </button>
+
+            <button
+              type="button"
+              class="nx-btn"
               style="width: 36px; padding: 0"
               title="พิมพ์หรือบันทึกเป็นไฟล์ PDF"
               aria-label="พิมพ์หรือบันทึกเป็นไฟล์ PDF"
@@ -71,6 +83,40 @@
               }}
             </button>
           </div>
+        </div>
+
+        <!-- Duplicate Candidate Alert (from MongoDB history) -->
+        <div
+          v-if="!readOnly && duplicateMatch"
+          class="no-print history-notice"
+        >
+          <div class="history-notice-main">
+            <span class="history-notice-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+            </span>
+            <span class="history-notice-title">พบประวัติผู้สมัครรายนี้ในระบบแล้ว</span>
+            <span class="history-notice-sep" aria-hidden="true">·</span>
+            <span class="history-notice-job">{{ duplicateMatch.job_title || duplicateMatch.filename }}</span>
+            <span
+              class="history-status-pill"
+              :class="`is-${duplicateMatch.status || 'new'}`"
+            >
+              {{ duplicateStatusLabel }}
+            </span>
+            <span v-if="duplicateMatch.notes" class="history-notice-note">
+              “{{ duplicateMatch.notes }}”
+            </span>
+          </div>
+          <router-link to="/history" class="history-notice-link">
+            <span>ดูในประวัติ</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="13 6 19 12 13 18" />
+            </svg>
+          </router-link>
         </div>
 
         <!-- Score Ring + Verdict + Summary + 3 Bars -->
@@ -455,15 +501,24 @@
       :job-title="jobTitle"
       :clean-info="cleanInfo"
     />
+
+    <InviteMessageModal
+      :open="inviteOpen"
+      :candidate-name="candidateName"
+      :candidate-email="candidateEmail"
+      :job-title="jobTitle"
+      @close="inviteOpen = false"
+    />
   </div>
 </template>
 
 <script>
-import { recommendJobsFromText, saveScanHistory } from "@/services/api";
+import { listScanHistory, recommendJobsFromText, saveScanHistory } from "@/services/api";
 import { normalizeInfoRows } from "@/utils/educationParser";
 import { buildHeroBars, buildSkillTiers, getVerdictMeta } from "@/utils/scanner";
 import CandidateInfoCard from "./CandidateInfoCard.vue";
 import CandidatePrintReport from "./CandidatePrintReport.vue";
+import InviteMessageModal from "./InviteMessageModal.vue";
 import ResumePreviewWindow from "./ResumePreviewWindow.vue";
 
 const SENIORITY_TH = {
@@ -474,7 +529,7 @@ const SENIORITY_TH = {
 
 export default {
   name: "ScanResults",
-  components: { CandidateInfoCard, CandidatePrintReport, ResumePreviewWindow },
+  components: { CandidateInfoCard, CandidatePrintReport, InviteMessageModal, ResumePreviewWindow },
   props: {
     report: { type: Object, required: true },
     filename: { type: String, default: "" },
@@ -487,8 +542,10 @@ export default {
     return {
       tab: 0,
       previewOpen: false,
+      inviteOpen: false,
       selectedSkill: null,
       aiJobs: [],
+      duplicateMatch: null,
       saveState: this.initialSaveStatus || "idle",
       ringCirc: 2 * Math.PI * 52,
     };
@@ -532,6 +589,15 @@ export default {
     questions() {
       return this.report?.hrDecision?.interview_questions || [];
     },
+    duplicateStatusLabel() {
+      const map = {
+        new: "รอตรวจ",
+        shortlisted: "คัดเลือกแล้ว",
+        interview: "นัดสัมภาษณ์",
+        rejected: "ไม่ผ่าน",
+      };
+      return map[this.duplicateMatch?.status] || "รอตรวจ";
+    },
   },
   watch: {
     "report.extractedText": {
@@ -539,6 +605,7 @@ export default {
       handler(raw) {
         this.selectedSkill = null;
         this.loadRecommendations(raw);
+        if (!this.readOnly) this.checkDuplicate();
       },
     },
     initialSaveStatus(val) {
@@ -556,6 +623,25 @@ export default {
       }
       const res = await recommendJobsFromText(raw, 4, this.jobTitle);
       this.aiJobs = res.available ? res.items : [];
+    },
+    async checkDuplicate() {
+      this.duplicateMatch = null;
+      const email = (this.candidateEmail || "").trim().toLowerCase();
+      const name = (this.candidateName || "").trim().toLowerCase();
+      const q = email && email !== "ไม่พบ" ? email : name;
+      if (!q || q === "ผู้สมัคร") return;
+      try {
+        const rows = await listScanHistory({ q, limit: 5 });
+        const hit = (rows || []).find((r) => {
+          const rEmail = (r.email || "").trim().toLowerCase();
+          const rName = (r.candidate_name || "").trim().toLowerCase();
+          if (email && email !== "ไม่พบ" && rEmail) return rEmail === email;
+          return name && rName === name;
+        });
+        this.duplicateMatch = hit || null;
+      } catch {
+        this.duplicateMatch = null;
+      }
     },
     async handleSave() {
       this.saveState = "saving";
@@ -767,5 +853,106 @@ export default {
 .rec-job-card:hover {
   background: #edf2ff;
   border-color: rgba(35, 71, 200, 0.35);
+}
+
+.history-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f8f9fc;
+  border: 1px solid #e6e9f0;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.history-notice-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.history-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.history-notice-title {
+  font-weight: 600;
+  color: #14161c;
+}
+
+.history-notice-sep {
+  color: #cbd5e1;
+}
+
+.history-notice-job {
+  color: #5d6270;
+}
+
+.history-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: #edf0f5;
+  color: #475569;
+}
+
+.history-status-pill.is-shortlisted {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.history-status-pill.is-interview {
+  background: #eef2ff;
+  color: #2347c8;
+}
+
+.history-status-pill.is-rejected {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.history-notice-note {
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.history-notice-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2347c8;
+  text-decoration: none;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.history-notice-link:hover {
+  background: #eef2ff;
+}
+
+.history-notice-link:hover svg {
+  transform: translateX(2px);
+}
+
+.history-notice-link svg {
+  transition: transform 150ms ease;
 }
 </style>

@@ -6,7 +6,10 @@
 
     <div class="scanner-layout">
       <!-- LEFT SIDEBAR -->
-      <aside class="no-print iscan-card scanner-sidebar">
+      <aside
+        class="no-print iscan-card scanner-sidebar"
+        :class="{ 'scanner-sidebar--populated': entries.length > 0 }"
+      >
         <!-- Empty state -->
         <div v-if="entries.length === 0" class="d-flex flex-column" style="gap: 14px">
           <div
@@ -54,7 +57,7 @@
         </div>
 
         <!-- Populated queue -->
-        <div v-else class="d-flex flex-column" style="gap: 12px">
+        <div v-else class="d-flex flex-column scanner-queue">
           <div class="d-flex align-center" style="gap: 8px">
             <button
               type="button"
@@ -107,9 +110,110 @@
             </button>
           </div>
 
-          <div class="d-flex flex-column" style="gap: 8px; max-height: 62vh; overflow-y: auto; padding: 2px">
+          <nav
+            v-if="totalPages > 1"
+            class="queue-pagination queue-pagination--top"
+            aria-label="เปลี่ยนหน้ารายชื่อผู้สมัคร (ด้านบน)"
+          >
+            <button
+              v-if="totalPages > 2"
+              type="button"
+              class="page-btn"
+              :disabled="currentPage <= 1"
+              title="หน้าแรกสุด"
+              aria-label="หน้าแรกสุด"
+              @click="goToPage(1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="11 17 6 12 11 7" />
+                <polyline points="18 17 13 12 18 7" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class="page-btn"
+              :disabled="currentPage <= 1"
+              aria-label="หน้าก่อนหน้า"
+              @click="goToPage(currentPage - 1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+
+            <template v-for="item in visiblePages">
+              <template v-if="item.type === 'ellipsis'">
+                <input
+                  v-if="editingEllipsis === `top-${item.key}`"
+                  :key="`top-in-${item.key}`"
+                  ref="jumpInput"
+                  v-model="jumpPageInput"
+                  type="number"
+                  min="1"
+                  :max="totalPages"
+                  class="page-jump-input tabular-nums"
+                  aria-label="กรอกเลขหน้า"
+                  @keydown.enter.prevent="commitJumpPage"
+                  @keydown.escape.prevent="cancelJumpPage"
+                  @blur="commitJumpPage"
+                />
+                <button
+                  v-else
+                  :key="`top-${item.key}`"
+                  type="button"
+                  class="page-ellipsis"
+                  title="คลิกเพื่อกรอกเลขหน้า"
+                  aria-label="กรอกเลขหน้า"
+                  @click="startJumpPage(`top-${item.key}`)"
+                >
+                  …
+                </button>
+              </template>
+              <button
+                v-else
+                :key="`top-${item.key}`"
+                type="button"
+                class="page-btn tabular-nums"
+                :class="{ 'page-btn--active': item.value === currentPage }"
+                :aria-current="item.value === currentPage ? 'page' : undefined"
+                @click="goToPage(item.value)"
+              >
+                {{ item.value }}
+              </button>
+            </template>
+
+            <button
+              type="button"
+              class="page-btn"
+              :disabled="currentPage >= totalPages"
+              aria-label="หน้าถัดไป"
+              @click="goToPage(currentPage + 1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+
+            <button
+              v-if="totalPages > 2"
+              type="button"
+              class="page-btn"
+              :disabled="currentPage >= totalPages"
+              title="หน้าสุดท้าย"
+              aria-label="หน้าสุดท้าย"
+              @click="goToPage(totalPages)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="13 17 18 12 13 7" />
+                <polyline points="6 17 11 12 6 7" />
+              </svg>
+            </button>
+          </nav>
+
+          <div class="d-flex flex-column scanner-queue-list">
             <div
-              v-for="(entry, idx) in entries"
+              v-for="(entry, idx) in pagedEntries"
               :key="entry.id"
               role="button"
               tabindex="0"
@@ -132,7 +236,7 @@
                   title="คลิกเพื่อเลือกหลายรายการ"
                   @click.stop.prevent="handleRankBadgeClick($event, entry.id)"
                 >
-                  {{ idx + 1 }}
+                  {{ pageOffset + idx + 1 }}
                 </button>
 
                 <span
@@ -198,19 +302,139 @@
             </div>
           </div>
 
-          <button
-            type="button"
-            class="nx-btn w-100"
-            style="height: 36px; font-weight: 500; background: #fafbfd"
-            :disabled="isScanningAny"
-            @click="$store.dispatch('rescanAll')"
+          <div v-if="totalPages > 1" class="queue-footer-meta">
+            <span class="tabular-nums" style="font-size: 12px; color: #5d6270">
+              แสดง {{ pageOffset + 1 }}–{{ pageOffset + pagedEntries.length }} จาก {{ entries.length }} รายการ
+            </span>
+          </div>
+
+          <nav
+            v-if="totalPages > 1"
+            class="queue-pagination"
+            aria-label="เปลี่ยนหน้ารายชื่อผู้สมัคร"
           >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="23 4 23 10 17 10" />
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-            </svg>
-            สแกนซ้ำ
-          </button>
+            <button
+              v-if="totalPages > 2"
+              type="button"
+              class="page-btn"
+              :disabled="currentPage <= 1"
+              title="หน้าแรกสุด"
+              aria-label="หน้าแรกสุด"
+              @click="goToPage(1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="11 17 6 12 11 7" />
+                <polyline points="18 17 13 12 18 7" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class="page-btn"
+              :disabled="currentPage <= 1"
+              aria-label="หน้าก่อนหน้า"
+              @click="goToPage(currentPage - 1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+
+            <template v-for="item in visiblePages">
+              <template v-if="item.type === 'ellipsis'">
+                <input
+                  v-if="editingEllipsis === `bot-${item.key}`"
+                  :key="`bot-in-${item.key}`"
+                  ref="jumpInput"
+                  v-model="jumpPageInput"
+                  type="number"
+                  min="1"
+                  :max="totalPages"
+                  class="page-jump-input tabular-nums"
+                  aria-label="กรอกเลขหน้า"
+                  @keydown.enter.prevent="commitJumpPage"
+                  @keydown.escape.prevent="cancelJumpPage"
+                  @blur="commitJumpPage"
+                />
+                <button
+                  v-else
+                  :key="`bot-${item.key}`"
+                  type="button"
+                  class="page-ellipsis"
+                  title="คลิกเพื่อกรอกเลขหน้า"
+                  aria-label="กรอกเลขหน้า"
+                  @click="startJumpPage(`bot-${item.key}`)"
+                >
+                  …
+                </button>
+              </template>
+              <button
+                v-else
+                :key="`bot-${item.key}`"
+                type="button"
+                class="page-btn tabular-nums"
+                :class="{ 'page-btn--active': item.value === currentPage }"
+                :aria-current="item.value === currentPage ? 'page' : undefined"
+                @click="goToPage(item.value)"
+              >
+                {{ item.value }}
+              </button>
+            </template>
+
+            <button
+              type="button"
+              class="page-btn"
+              :disabled="currentPage >= totalPages"
+              aria-label="หน้าถัดไป"
+              @click="goToPage(currentPage + 1)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+
+            <button
+              v-if="totalPages > 2"
+              type="button"
+              class="page-btn"
+              :disabled="currentPage >= totalPages"
+              title="หน้าสุดท้าย"
+              aria-label="หน้าสุดท้าย"
+              @click="goToPage(totalPages)"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="13 17 18 12 13 7" />
+                <polyline points="6 17 11 12 6 7" />
+              </svg>
+            </button>
+          </nav>
+
+          <div class="d-flex align-center" style="gap: 8px">
+            <button
+              v-if="compareCandidates.length >= 2"
+              type="button"
+              class="nx-btn nx-btn-soft flex-grow-1"
+              style="height: 36px; font-weight: 600"
+              @click="compareOpen = true"
+            >
+              เปรียบเทียบ {{ compareCandidates.length }} คน
+            </button>
+
+            <button
+              type="button"
+              class="nx-btn"
+              :class="compareCandidates.length >= 2 ? '' : 'w-100'"
+              style="height: 36px; font-weight: 500; background: #fafbfd"
+              :disabled="isScanningAny"
+              @click="$store.dispatch('rescanAll')"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              สแกนซ้ำ
+            </button>
+          </div>
         </div>
 
         <p v-if="fileError" class="mt-3 mb-0" style="font-size: 12px; font-weight: 500; color: #b42318">
@@ -282,11 +506,19 @@
       @cancel="confirmState.open = false"
       @confirm="executeConfirm"
     />
+
+    <CandidateCompareModal
+      :open="compareOpen"
+      :entries="compareCandidates"
+      @close="compareOpen = false"
+      @select-entry="compareOpen = false; selectSingle($event)"
+    />
   </div>
 </template>
 
 <script>
 import { mapGetters, mapState } from "vuex";
+import CandidateCompareModal from "@/components/scanner/CandidateCompareModal.vue";
 import ScanResults from "@/components/scanner/ScanResults.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import RolePicker from "@/components/ui/RolePicker.vue";
@@ -304,13 +536,19 @@ import {
   scorePillStyle,
 } from "@/utils/scanner";
 
+const PAGE_SIZE = 10;
+
 export default {
   name: "ScannerView",
-  components: { ScanResults, ConfirmDialog, RolePicker },
+  components: { CandidateCompareModal, ScanResults, ConfirmDialog, RolePicker },
   data() {
     return {
       acceptedFileAttr: ACCEPTED_FILE_ATTR,
       dragging: false,
+      compareOpen: false,
+      currentPage: 1,
+      editingEllipsis: null,
+      jumpPageInput: "",
       multiSelectedIds: [],
       lastAnchorId: null,
       confirmState: {
@@ -343,6 +581,55 @@ export default {
       const idSet = new Set(this.entries.map((e) => e.id));
       return this.multiSelectedIds.filter((id) => idSet.has(id));
     },
+    totalPages() {
+      return Math.max(1, Math.ceil(this.entries.length / PAGE_SIZE));
+    },
+    pageOffset() {
+      return (this.currentPage - 1) * PAGE_SIZE;
+    },
+    pagedEntries() {
+      return this.entries.slice(this.pageOffset, this.pageOffset + PAGE_SIZE);
+    },
+    visiblePages() {
+      const total = this.totalPages;
+      const cur = this.currentPage;
+      if (total <= 5) {
+        return Array.from({ length: total }, (_, i) => ({
+          type: "page",
+          key: `p-${i + 1}`,
+          value: i + 1,
+        }));
+      }
+      let start = Math.max(1, cur - 1);
+      let end = start + 2;
+      if (end >= total - 1) {
+        start = Math.max(1, total - 3);
+        end = total;
+      }
+      const items = [];
+      for (let p = start; p <= end; p++) {
+        items.push({ type: "page", key: `p-${p}`, value: p });
+      }
+      if (end < total - 1) {
+        items.push({ type: "ellipsis", key: "el-r" });
+        items.push({ type: "page", key: `p-${total}`, value: total });
+      } else if (end === total - 1) {
+        items.push({ type: "page", key: `p-${total}`, value: total });
+      }
+      return items;
+    },
+    compareCandidates() {
+      if (this.activeMultiIds.length < 2) return [];
+      const selected = new Set(this.activeMultiIds);
+      return this.entries
+        .filter((e) => selected.has(e.id) && e.status === "done" && e.report)
+        .slice(0, 4);
+    },
+  },
+  watch: {
+    totalPages(tp) {
+      if (this.currentPage > tp) this.currentPage = tp;
+    },
   },
   mounted() {
     document.addEventListener("keydown", this.onGlobalKeyDown, true);
@@ -354,6 +641,32 @@ export default {
     displayName: candidateDisplayName,
     formatBytes,
     scorePillStyle,
+    goToPage(page) {
+      const clamped = Math.max(1, Math.min(this.totalPages, page));
+      this.currentPage = clamped;
+    },
+    startJumpPage(key) {
+      this.editingEllipsis = key;
+      this.jumpPageInput = "";
+      this.$nextTick(() => {
+        const ref = this.$refs.jumpInput;
+        const el = Array.isArray(ref) ? ref[0] : ref;
+        if (el) el.focus();
+      });
+    },
+    commitJumpPage() {
+      if (!this.editingEllipsis) return;
+      const num = parseInt(String(this.jumpPageInput).trim(), 10);
+      this.editingEllipsis = null;
+      this.jumpPageInput = "";
+      if (!Number.isNaN(num) && num >= 1) {
+        this.goToPage(num);
+      }
+    },
+    cancelJumpPage() {
+      this.editingEllipsis = null;
+      this.jumpPageInput = "";
+    },
     isMultiChecked(id) {
       return this.activeMultiIds.includes(id);
     },
@@ -529,6 +842,7 @@ export default {
 @media (min-width: 960px) {
   .scanner-layout {
     grid-template-columns: 320px minmax(0, 1fr);
+    align-items: stretch;
   }
 }
 
@@ -546,6 +860,122 @@ export default {
 
 .scanner-sidebar {
   padding: 16px;
+}
+
+.scanner-sidebar--populated {
+  display: flex;
+  flex-direction: column;
+}
+
+.scanner-queue {
+  gap: 10px;
+  flex: 1;
+}
+
+.scanner-queue-list {
+  gap: 7px;
+  padding: 2px;
+  flex: 1;
+}
+
+.queue-footer-meta {
+  display: flex;
+  justify-content: center;
+  padding-top: 0;
+}
+
+.queue-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 4px 0 0;
+  border-top: 1px solid #eef0f3;
+}
+
+.queue-pagination--top {
+  border-top: none;
+  border-bottom: 1px solid #eef0f3;
+  padding: 0 0 4px;
+}
+
+.page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #5d6270;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.page-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #8b909d;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.page-ellipsis:hover {
+  background: #f4f5f7;
+  color: #2347c8;
+}
+
+.page-jump-input {
+  width: 40px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1.5px solid #2347c8;
+  background: #ffffff;
+  color: #14161c;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  outline: none;
+  flex-shrink: 0;
+  -moz-appearance: textfield;
+}
+
+.page-jump-input::-webkit-outer-spin-button,
+.page-jump-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.page-btn:hover:not(:disabled):not(.page-btn--active) {
+  background: #f4f5f7;
+  color: #14161c;
+}
+
+.page-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.page-btn--active {
+  background: #2347c8;
+  color: #ffffff;
 }
 
 .dropzone {
@@ -571,8 +1001,8 @@ export default {
 .cand-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 6px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: #f8f9fb;
   border: 1px solid transparent;

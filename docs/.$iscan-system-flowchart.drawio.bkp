@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-17T03:10:00.000Z" agent="iScan Architect" version="24.7.17" type="device">
+  <diagram id="iscan-ansi-iso5807" name="iScan System Flowchart (ANSI / ISO 5807)">
+    <mxGraphModel dx="1560" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="2360" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="ผังการทำงานระบบ iScan (ANSI / ISO 5807)" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;fontFamily=Tahoma;fontSize=28;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="280" y="24" width="960" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Vue 2 (:3000) → Express Gateway (:4000) → Python FastAPI AI/OCR Worker (:8000)" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;fontFamily=Tahoma;fontSize=16;fontColor=#222222;" vertex="1" parent="1">
+          <mxGeometry x="280" y="70" width="960" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="n_start" value="เริ่มต้น (Start)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2.5;fontFamily=Tahoma;fontSize=18;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="590" y="128" width="260" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="n_input" value="รับไฟล์เรซูเม่ และเกณฑ์ตำแหน่งงาน&lt;br&gt;(PDF, DOCX, PNG, JPG, WEBP สูงสุด 30 ไฟล์)" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=28;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=18;spacingRight=18;" vertex="1" parent="1">
+          <mxGeometry x="440" y="236" width="560" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="n_validate" value="ตรวจสอบความถูกต้องและความปลอดภัยไฟล์&lt;br&gt;(นามสกุล · ขนาดไฟล์ · Magic Bytes · โครงสร้างปลอดภัย)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="450" y="364" width="540" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="d_valid" value="ไฟล์ผ่านการ&lt;br&gt;ตรวจสอบหรือไม่?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="570" y="492" width="300" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="n_err" value="แสดงแจ้งเตือนข้อผิดพลาด&lt;br&gt;และปฏิเสธไฟล์" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=28;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=18;spacingRight=18;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="508" width="360" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="d_is_img" value="เป็นไฟล์รูปภาพ&lt;br&gt;หรือไม่?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="570" y="660" width="300" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="n_native" value="ดึงข้อความและโครงสร้างหน้าเอกสาร&lt;br&gt;(PyMuPDF สำหรับ PDF · python-docx สำหรับ DOCX)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="450" y="822" width="540" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="d_need_ocr" value="ข้อความ ≥ 50 ตัวอักษร/หน้า&lt;br&gt;และฟอนต์ปกติหรือไม่?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="555" y="954" width="330" height="128" as="geometry" />
+        </mxCell>
+        <mxCell id="n_ocr" value="อ่านข้อความด้วยระบบ PP-OCRv5&lt;br&gt;ปรับมุมภาพ → ตรวจจับข้อความ → อ่านไทย/อังกฤษ&lt;br&gt;(รองรับ VLM / Tesseract สำรอง)" style="shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.06;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="1050" y="814" width="440" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="n_parse" value="แยกหมวดข้อมูลผู้สมัครจากข้อความ&lt;br&gt;(ข้อมูลติดต่อ · การศึกษา ตรี/โท/เอก · ประวัติงาน · ทักษะ · ภาษา)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1132" width="560" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="n_photo" value="ตรวจจับใบหน้าและครอปรูปถ่ายผู้สมัคร (3:4)&lt;br&gt;(PyMuPDF + OpenCV Haar Cascade)" style="shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.06;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1260" width="560" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n_ats" value="ประเมินโครงสร้างเอกสาร (ATS)&lt;br&gt;สรุปจุดแข็ง จุดสังเกต และคำถามสัมภาษณ์" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1386" width="560" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n_score" value="คำนวณคะแนนความเหมาะสมตามเกณฑ์&lt;br&gt;(ทักษะหลัก · ทักษะเสริม · ผลงาน · ประสบการณ์)" style="shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.06;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1512" width="560" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n_rec" value="เปรียบเทียบและแนะนำตำแหน่งงานอื่นที่เหมาะสม&lt;br&gt;จากคลังตำแหน่งงานทั้งหมด" style="shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.06;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1638" width="560" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="db_sqlite" value="คลังตำแหน่งงาน&lt;br&gt;(SQLite)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="1628" width="220" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="n_output" value="แสดงผลรายงานการประเมินผู้สมัคร&lt;br&gt;(คะแนน · ทักษะ · ข้อมูลส่วนตัว · รูปถ่าย · แนวทางสัมภาษณ์)" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=28;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=18;spacingRight=18;" vertex="1" parent="1">
+          <mxGeometry x="425" y="1768" width="590" height="92" as="geometry" />
+        </mxCell>
+        <mxCell id="d_action" value="เลือกดำเนินการ&lt;br&gt;ขั้นถัดไป" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="575" y="1904" width="290" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="n_reeval" value="ประเมินคะแนนใหม่&lt;br&gt;ตามตำแหน่งงานที่เลือก" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="110" y="1922" width="280" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n_pdf" value="ออกรายงานสรุปผู้สมัคร&lt;br&gt;ขนาด A4 (Export PDF)" style="shape=document;whiteSpace=wrap;html=1;boundedLbl=1;size=0.18;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="570" y="2080" width="300" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="n_save" value="บันทึกประวัติและสถานะ&lt;br&gt;ผู้สมัครงาน" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="1922" width="280" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="db_mongo" value="ฐานข้อมูลประวัติ&lt;br&gt;(MongoDB)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="2070" width="220" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="n_end" value="สิ้นสุด (End)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2.5;fontFamily=Tahoma;fontSize=18;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="590" y="2232" width="260" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_box" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="32" y="128" width="360" height="560" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_title" value="คำอธิบายสัญลักษณ์ (ANSI / ISO 5807)" style="text;html=1;align=center;verticalAlign=middle;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="42" y="140" width="340" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_1" value="" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2.5;fontFamily=Tahoma;fontSize=18;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="51" y="186" width="124" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_1_lbl" value="เริ่มต้น / สิ้นสุด (Terminator)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="186" width="194" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_2" value="" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=28;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=18;spacingRight=18;" vertex="1" parent="1">
+          <mxGeometry x="50" y="250" width="126" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_2_lbl" value="รับเข้า / แสดงผล (Input / Output)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="250" width="194" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_3" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontColor=#000000;spacing=10;" vertex="1" parent="1">
+          <mxGeometry x="51" y="316" width="124" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_3_lbl" value="การประมวลผล (Process)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="316" width="194" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_4" value="" style="shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.06;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="51" y="380" width="124" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_4_lbl" value="กระบวนการย่อย (Predefined Process)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="380" width="194" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_5" value="" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="64" y="442" width="98" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_5_lbl" value="การตัดสินใจ (Decision)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="442" width="194" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_6" value="" style="shape=document;whiteSpace=wrap;html=1;boundedLbl=1;size=0.18;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=17;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="56" y="520" width="114" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_6_lbl" value="เอกสาร / รายงาน (Document)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="520" width="194" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_7" value="" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;fontFamily=Tahoma;fontSize=16;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="65" y="592" width="96" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="leg_7_lbl" value="ฐานข้อมูล (Database)" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Tahoma;fontSize=14;fontStyle=1;fontColor=#000000;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="188" y="592" width="194" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_start" target="n_input">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_input" target="n_validate">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_validate" target="d_valid">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="ไม่ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="d_valid" target="n_err">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="n_err" target="n_end">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1240" y="632" />
+              <mxPoint x="1530" y="632" />
+              <mxPoint x="1530" y="2266" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" value="ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="d_valid" target="d_is_img">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e7" value="ไม่ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="d_is_img" target="n_native">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e8" value="ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" parent="1" source="d_is_img" target="n_ocr">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1270" y="718" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_native" target="d_need_ocr">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e10" value="ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="d_need_ocr" target="n_parse">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e11" value="ไม่ใช่" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="d_need_ocr" target="n_ocr">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="n_ocr" target="n_parse">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1270" y="1176" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e13" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_parse" target="n_photo">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_photo" target="n_ats">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e15" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_ats" target="n_score">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_score" target="n_rec">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e17" value="อ่านข้อมูล" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;startArrow=classic;startFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="n_rec" target="db_sqlite">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_rec" target="n_output">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_output" target="d_action">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e20" value="เปลี่ยนตำแหน่ง" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="d_action" target="n_reeval">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e21" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=0.5;exitY=0;entryX=0;entryY=0.5;" edge="1" parent="1" source="n_reeval" target="n_output">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="250" y="1814" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e22" value="พิมพ์ / PDF" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="d_action" target="n_pdf">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e23" value="บันทึกประวัติ" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="d_action" target="n_save">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e24" value="บันทึก" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_save" target="db_mongo">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e25" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;" edge="1" parent="1" source="n_pdf" target="n_end">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;strokeColor=#000000;fontFamily=Tahoma;fontSize=15;fontStyle=1;labelBackgroundColor=#FFFFFF;fontColor=#000000;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="db_mongo" target="n_end">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1220" y="2266" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
