@@ -211,7 +211,10 @@
             </button>
           </nav>
 
-          <div class="d-flex flex-column scanner-queue-list">
+          <div
+            class="d-flex flex-column scanner-queue-list"
+            :class="{ 'scanner-queue-list--paged': totalPages > 1 }"
+          >
             <div
               v-for="(entry, idx) in pagedEntries"
               :key="entry.id"
@@ -842,7 +845,7 @@ export default {
 @media (min-width: 960px) {
   .scanner-layout {
     grid-template-columns: 320px minmax(0, 1fr);
-    align-items: stretch;
+    align-items: start;
   }
 }
 
@@ -862,20 +865,19 @@ export default {
   padding: 16px;
 }
 
-.scanner-sidebar--populated {
-  display: flex;
-  flex-direction: column;
-}
-
 .scanner-queue {
   gap: 10px;
-  flex: 1;
 }
 
 .scanner-queue-list {
   gap: 7px;
   padding: 2px;
-  flex: 1;
+}
+
+@media (min-width: 960px) {
+  .scanner-queue-list--paged {
+    min-height: 888px;
+  }
 }
 
 .queue-footer-meta {
