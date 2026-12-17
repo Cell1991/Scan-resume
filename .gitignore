@@ -8,7 +8,6 @@ Thumbs.db
 .env.*.local
 
 # Test fixtures
-test_resumes/
 
 # Node / Vite
 node_modules/
