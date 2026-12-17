@@ -21,14 +21,14 @@ from app.schemas.scan import (
     DocumentMetadata,
     ParsedResume,
 )
-from app.services.ocr import (
+from app.services.reading.ocr import (
     OcrUnavailableError,
     LOW_RES_LONG_SIDE,
     image_long_side,
     image_to_pdf_document,
     ocr_page,
 )
-from app.services.section_parser import (
+from app.services.extraction.section_parser import (
     detect_language,
     estimate_word_count,
     extract_bullets,

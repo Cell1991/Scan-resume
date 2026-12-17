@@ -20,7 +20,7 @@ import sqlite3
 from typing import Any, Iterator
 
 from app.core.config import get_settings
-from app.services.ats_scorer import (
+from app.services.scoring.ats_scorer import (
     HARD_SKILL_ALIASES,
     SOFT_SKILL_ALIASES,
     _count_alias_occurrences,
@@ -371,7 +371,7 @@ def _invalidate_cache(db_path: Path | None = None) -> None:
         _PROFILES_CACHE.pop(str(db_path), None)
 
 
-_API_ROOT = Path(__file__).resolve().parents[2]
+_API_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _catalog_db_path() -> Path:

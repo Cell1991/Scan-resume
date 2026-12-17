@@ -13,13 +13,13 @@ import httpx
 
 from app.core.config import get_settings
 from app.schemas.scan import ActionVerbSuggestion, CritiqueResult
-from app.services.ats_scorer import (
+from app.services.scoring.ats_scorer import (
     METRIC_RE,
     WEAK_ACTION_PHRASES,
     compute_ats_match,
     evaluate_bullet_impact,
 )
-from app.services.section_parser import extract_bullets, segment_sections
+from app.services.extraction.section_parser import extract_bullets, segment_sections
 
 WEAK_VERB_REPLACEMENTS: dict[str, str] = {
     "responsible for": "Spearheaded / Managed",

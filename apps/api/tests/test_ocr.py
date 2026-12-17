@@ -7,8 +7,8 @@ from PIL import Image, ImageDraw, ImageFont
 import pytest
 
 from app.main import app
-from app.services import ocr
-from app.services.pdf_parser import parse_resume_bytes
+from app.services.reading import ocr
+from app.services.reading.pdf_parser import parse_resume_bytes
 
 client = TestClient(app)
 
@@ -126,7 +126,7 @@ def test_falls_back_cleanly_when_ocr_unavailable(monkeypatch):
     def unavailable(page):
         raise ocr.OcrUnavailableError("no tessdata")
 
-    monkeypatch.setattr("app.services.pdf_parser.ocr_page", unavailable)
+    monkeypatch.setattr("app.services.reading.pdf_parser.ocr_page", unavailable)
     img = Image.new("RGB", (400, 300), "white")
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -405,7 +405,7 @@ def test_scan_endpoint_returns_extracted_text_and_ocr_metadata():
 
 
 def test_vlm_strip_wrappers_cleans_markdown_and_figure_tags():
-    from app.services.ocr_vlm import _strip_vlm_wrappers
+    from app.services.reading.ocr_vlm import _strip_vlm_wrappers
 
     raw = "```markdown\n# SOMCHAI JAIDEE\n<figure>profile photo</figure>\n**Experience**\n• Built APIs\n```"
     assert _strip_vlm_wrappers(raw) == "SOMCHAI JAIDEE\nExperience\n• Built APIs"
@@ -423,7 +423,7 @@ def test_vlm_strip_wrappers_cleans_markdown_and_figure_tags():
     ],
 )
 def test_ocr_line_fixes_ai_read_as_al(raw, expected):
-    from app.services.ocr_ppocr import normalize_ocr_line
+    from app.services.reading.ocr_ppocr import normalize_ocr_line
 
     assert normalize_ocr_line(raw) == expected
 
@@ -438,7 +438,7 @@ def test_ocr_line_fixes_ai_read_as_al(raw, expected):
     ],
 )
 def test_ocr_line_fixes_acronyms_with_i_read_as_l(raw, expected):
-    from app.services.ocr_ppocr import normalize_ocr_line
+    from app.services.reading.ocr_ppocr import normalize_ocr_line
 
     assert normalize_ocr_line(raw) == expected
 
@@ -476,7 +476,7 @@ def test_low_resolution_image_is_flagged_but_still_read():
 
 
 def test_mixed_thai_line_keeps_thai_words_and_takes_address_from_english_read():
-    from app.services.ocr_ppocr import graft_contact_tokens
+    from app.services.reading.ocr_ppocr import graft_contact_tokens
 
     # Thai read keeps the label but garbles "rn"; English read gets the address but not the label
     assert graft_contact_tokens("อีเมละthanakorm.dev@example.com", "Swa: thanakorn.dev@example.com") == (
@@ -490,7 +490,7 @@ def test_mixed_thai_line_keeps_thai_words_and_takes_address_from_english_read():
 
 def test_name_hint_found_on_image_page_with_small_point_sizes():
     """An image upload becomes a 300 DPI page (~half of A4 in points), so a 7 pt name is the headline."""
-    from app.services.pdf_parser import _extract_pdf_name_hint
+    from app.services.reading.pdf_parser import _extract_pdf_name_hint
 
     def line(text, size, y):
         return {"bbox": (95, y, 200, y + size), "spans": [{"text": text, "size": size}]}

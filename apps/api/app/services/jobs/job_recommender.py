@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 from app.schemas.scan import RecommendedJobItem
-from app.services.ats_scorer import (
+from app.services.scoring.ats_scorer import (
     HARD_SKILL_ALIASES,
     SOFT_SKILL_ALIASES,
     _match_single_skill_count,
     evaluate_bullet_impact,
 )
-from app.services.company_catalog import (
+from app.services.jobs.company_catalog import (
     _TOKEN_RE,
     _title_base_key,
     list_company_profiles,
 )
-from app.services.hr_analyzer import extract_candidate_profile
-from app.services.scan_scorer import apply_experience_penalty, compute_criteria_keyword_score
-from app.services.section_parser import extract_bullets, extract_contact_info, segment_sections
+from app.services.scoring.hr_analyzer import extract_candidate_profile
+from app.services.scoring.scan_scorer import apply_experience_penalty, compute_criteria_keyword_score
+from app.services.extraction.section_parser import extract_bullets, extract_contact_info, segment_sections
 
 _GENERIC_OFFICE_SKILLS: frozenset[str] = frozenset({"excel", "microsoft office"})
 _GENERIC_TITLE_TOKENS: frozenset[str] = frozenset(

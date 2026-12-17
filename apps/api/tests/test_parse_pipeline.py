@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import fitz
 
 from app.main import app
-from app.services.pdf_parser import parse_resume_bytes
+from app.services.reading.pdf_parser import parse_resume_bytes
 
 client = TestClient(app)
 

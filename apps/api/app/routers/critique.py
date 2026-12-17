@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.schemas.scan import CritiqueResult, MatchRequest
-from app.services.llm_client import generate_hr_critique
+from app.services.scoring.llm_client import generate_hr_critique
 
 router = APIRouter()
 

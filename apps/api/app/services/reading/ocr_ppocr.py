@@ -41,7 +41,7 @@ except Exception:  # pragma: no cover
 
 TextBlock = tuple[float, float, float, float, str]
 
-_API_ROOT = Path(__file__).resolve().parents[2]
+_API_ROOT = Path(__file__).resolve().parents[3]
 _REQUIRED_MODEL_FILES = (
     "det.onnx",
     "th_rec.onnx",

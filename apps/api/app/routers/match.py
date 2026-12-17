@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.schemas.scan import MatchRequest, SkillGapResult
-from app.services.ats_scorer import compute_ats_match
+from app.services.scoring.ats_scorer import compute_ats_match
 
 router = APIRouter()
 

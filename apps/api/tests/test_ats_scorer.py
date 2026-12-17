@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.ats_scorer import compute_ats_match
+from app.services.scoring.ats_scorer import compute_ats_match
 
 client = TestClient(app)
 
@@ -70,7 +70,7 @@ def test_thai_word_by_word_tokenization_and_match_endpoint() -> None:
 
 
 def test_profile_links_do_not_count_as_skills() -> None:
-    from app.services.ats_scorer import extract_all_resume_skills, match_explicit_criteria
+    from app.services.scoring.ats_scorer import extract_all_resume_skills, match_explicit_criteria
 
     text = (
         "SOMCHAI JAIDEE | somchai@uni.ac.th | github.com/someone | https://gitlab.com/x/y\n"
@@ -88,7 +88,7 @@ def test_profile_links_do_not_count_as_skills() -> None:
 
 
 def test_thai_skill_matches_even_when_ocr_drops_tone_marks() -> None:
-    from app.services.ats_scorer import match_explicit_criteria
+    from app.services.scoring.ats_scorer import match_explicit_criteria
 
     # OCR read "การสื่อสาร" as "การสือสาร" (mai ek dropped)
     result = match_explicit_criteria("มีทักษะการสือสารและทำงานเป็นทีม", [], ["Communication"])

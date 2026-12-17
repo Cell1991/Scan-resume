@@ -1,6 +1,6 @@
 from datetime import date
 
-from app.services.section_parser import (
+from app.services.extraction.section_parser import (
     detect_language,
     estimate_word_count,
     extract_age,
@@ -153,14 +153,14 @@ def test_extract_age_from_explicit_text_and_dob_ce_be() -> None:
 
 
 def test_email_drops_separator_glyph_stuck_to_its_front() -> None:
-    from app.services.section_parser import extract_contact_info
+    from app.services.extraction.section_parser import extract_contact_info
 
     info = extract_contact_info("SOMCHAI JAIDEE\n(+66) 81 234 5678|_somchai66@uni.ac.th | github.com/somchai")
     assert info.email == "somchai66@uni.ac.th"
 
 
 def test_phone_with_ocr_letter_for_digit_swaps_is_recovered() -> None:
-    from app.services.section_parser import extract_contact_info
+    from app.services.extraction.section_parser import extract_contact_info
 
     assert extract_contact_info("Somchai\nTel: O8l-234-5678").phone == "081-234-5678"
     assert extract_contact_info("Somchai\nTel: 08l 234 5678").phone == "081 234 5678"
@@ -170,13 +170,13 @@ def test_phone_with_ocr_letter_for_digit_swaps_is_recovered() -> None:
 
 
 def test_phone_icon_read_as_thai_digit_is_not_part_of_the_number() -> None:
-    from app.services.section_parser import extract_contact_info
+    from app.services.extraction.section_parser import extract_contact_info
 
     info = extract_contact_info("ณัฐวุฒิ ใจดี\nx@example.com ๑ 092-887-1450 อายุ 23 ปี")
     assert info.phone == "092-887-1450"
 
 
 def test_contact_heading_is_never_the_candidate_name() -> None:
-    from app.services.section_parser import extract_candidate_name
+    from app.services.extraction.section_parser import extract_candidate_name
 
     assert extract_candidate_name("ติดต่อ\nโทร: 086-512-3349\nทักษะ\nPython") != "ติดต่อ"

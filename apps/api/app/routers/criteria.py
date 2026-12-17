@@ -16,14 +16,14 @@ from app.schemas.scan import (
     CompanyCriteriaProfile,
     CompanyCriteriaUpsertRequest,
 )
-from app.services.company_catalog import (
+from app.services.jobs.company_catalog import (
     delete_company_profile,
     get_catalog_stats,
     list_company_profiles,
     save_company_profile,
     upsert_uat_jobs_snapshot,
 )
-from app.services.job_score_client import (
+from app.services.jobs.job_score_client import (
     JobScoreSecurityError,
     JobScoreUpstreamError,
     fetch_all_uat_jobs_readonly,

@@ -30,17 +30,17 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 from app.core.config import get_settings
-from app.services.ocr_ppocr import (
+from app.services.reading.ocr_ppocr import (
     get_ppocr_engine,
     normalize_ocr_line,
     resolve_ppocr_models_dir,
 )
-from app.services.ocr_vlm import is_vlm_ocr_configured, ocr_image_with_vlm
+from app.services.reading.ocr_vlm import is_vlm_ocr_configured, ocr_image_with_vlm
 
 TextBlock = tuple[float, float, float, float, str]
 Rect = tuple[float, float, float, float]
 
-_API_ROOT = Path(__file__).resolve().parents[2]
+_API_ROOT = Path(__file__).resolve().parents[3]
 _IMAGE_DPI = 300
 _MAX_UPLOAD_LONG_SIDE = 5000  # cap huge phone photos before anything else
 # Uploads smaller than this (about A4 at 140 DPI) have text only a few pixels tall. Enlarging

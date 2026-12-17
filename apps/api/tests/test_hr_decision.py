@@ -8,8 +8,8 @@ import pytest
 
 from app.core.config import Settings
 from app.main import app
-from app.services.hr_analyzer import extract_candidate_profile
-from app.services.section_parser import extract_contact_info, segment_sections
+from app.services.scoring.hr_analyzer import extract_candidate_profile
+from app.services.extraction.section_parser import extract_contact_info, segment_sections
 
 client = TestClient(app)
 
@@ -435,7 +435,7 @@ def test_extracts_multiple_education_degrees_bachelor_master_phd() -> None:
 
 
 def test_gpax_accepts_decimal_comma_and_rejects_values_above_four() -> None:
-    from app.services.hr_analyzer import _GPAX_RE, _valid_gpax
+    from app.services.scoring.hr_analyzer import _GPAX_RE, _valid_gpax
 
     def read(text: str) -> str | None:
         m = _GPAX_RE.search(text)
@@ -447,13 +447,13 @@ def test_gpax_accepts_decimal_comma_and_rejects_values_above_four() -> None:
 
 
 def test_gpax_label_found_when_ocr_drops_its_tone_mark() -> None:
-    from app.services.hr_analyzer import _GPAX_RE
+    from app.services.scoring.hr_analyzer import _GPAX_RE
 
     assert _GPAX_RE.search("เกรดเฉลีย: 3.65").group(1) == "3.65"
 
 
 def test_thai_university_name_wrapped_in_a_narrow_column_is_rejoined() -> None:
-    from app.services.hr_analyzer import _extract_university_and_faculty
+    from app.services.scoring.hr_analyzer import _extract_university_and_faculty
 
     text = "การศึกษา\nสถาบันเทคโนโลยีพระจอมเกล้าเจ้าคุณทหาร\nลาดกระบัง\nวิศวกรรมศาสตรบัณฑิต สาขาวิศวกรรม\nเกรดเฉลี่ย: 2.95"
     uni, _ = _extract_university_and_faculty(text, {})

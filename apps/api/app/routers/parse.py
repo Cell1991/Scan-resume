@@ -2,8 +2,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from app.schemas.scan import ParsedResume
-from app.services.file_validator import FileValidationError, validate_upload_bytes
-from app.services.pdf_parser import parse_resume_bytes
+from app.services.reading.file_validator import FileValidationError, validate_upload_bytes
+from app.services.reading.pdf_parser import parse_resume_bytes
 
 router = APIRouter()
 

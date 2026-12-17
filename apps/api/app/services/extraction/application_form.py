@@ -15,13 +15,13 @@ from app.schemas.scan import (
     FormAddress,
     WorkHistoryEntry,
 )
-from app.services.hr_analyzer import (
+from app.services.scoring.hr_analyzer import (
     _DATE_RANGE_FULL_RE,
     _MONTH_NUM,
     _NUMERIC_YM_RANGE_RE,
     _to_ce,
 )
-from app.services.section_parser import (
+from app.services.extraction.section_parser import (
     BULLET_PREFIX_RE,
     JOB_TITLE_RE,
     _match_heading,

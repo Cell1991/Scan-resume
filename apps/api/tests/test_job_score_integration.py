@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.main import app
-from app.services.company_catalog import (
+from app.services.jobs.company_catalog import (
     classify_job_category,
     get_cached_uat_recommendations,
     is_junk_job_record,
@@ -16,7 +16,7 @@ from app.services.company_catalog import (
     save_company_profile,
     upsert_uat_jobs_snapshot,
 )
-from app.services.job_score_client import (
+from app.services.jobs.job_score_client import (
     JobScoreSecurityError,
     JobScoreUpstreamError,
     validate_uat_base_url,
@@ -138,7 +138,7 @@ def test_criteria_api_crud_and_sync_isolated(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     db_file = tmp_path / "criteria_api.db"
-    monkeypatch.setattr("app.services.company_catalog._catalog_db_path", lambda: db_file)
+    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
 
     async def fake_uat_snapshot() -> list[dict]:
         return [
@@ -266,7 +266,7 @@ def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     db_file = tmp_path / "rec_test.db"
-    monkeypatch.setattr("app.services.company_catalog._catalog_db_path", lambda: db_file)
+    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
 
     upsert_uat_jobs_snapshot(
         [
@@ -304,7 +304,7 @@ def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
 
     # Empty DB + broken UAT -> graceful available=False
     empty_db = tmp_path / "empty_rec.db"
-    monkeypatch.setattr("app.services.company_catalog._catalog_db_path", lambda: empty_db)
+    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: empty_db)
 
     async def broken_fetch() -> list[dict]:
         raise JobScoreUpstreamError("timeout")
@@ -334,7 +334,7 @@ def test_junk_filter_category_classification_and_uat_score_cache(
     assert classify_job_category("Digital Marketing Manager") == "การตลาดและคอนเทนต์"
 
     db_file = tmp_path / "cache_test.db"
-    monkeypatch.setattr("app.services.company_catalog._catalog_db_path", lambda: db_file)
+    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
 
     upsert_uat_jobs_snapshot(
         [
@@ -388,7 +388,7 @@ def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_in
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     db_file = tmp_path / "parity_test.db"
-    monkeypatch.setattr("app.services.company_catalog._catalog_db_path", lambda: db_file)
+    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
 
     upsert_uat_jobs_snapshot(
         [

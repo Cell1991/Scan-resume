@@ -190,7 +190,7 @@ async def fetch_all_uat_jobs_readonly() -> list[dict[str, Any]]:
     NEVER calls /api/v1/job/{insert|update|delete} and strictly enforces UAT-only host.
     Filters out QA test & junk entries.
     """
-    from app.services.company_catalog import is_junk_job_record
+    from app.services.jobs.company_catalog import is_junk_job_record
 
     data = await _post_uat_json(
         "/api/v1/scoring-all",

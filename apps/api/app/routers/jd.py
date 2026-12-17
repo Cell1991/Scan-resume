@@ -16,12 +16,12 @@ from app.schemas.scan import (
     JdTextExtractRequest,
     JdTextExtractResponse,
 )
-from app.services.ats_scorer import (
+from app.services.scoring.ats_scorer import (
     HARD_SKILL_ALIASES,
     SOFT_SKILL_ALIASES,
     _extract_canonical_counts,
 )
-from app.services.job_score_client import (
+from app.services.jobs.job_score_client import (
     JobScoreSecurityError,
     JobScoreUpstreamError,
     extract_jd_entities_uat,

@@ -7,8 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.routers import criteria, critique, history, jd, match, parse, scan
-from app.services.company_catalog import is_catalog_stale, upsert_uat_jobs_snapshot
-from app.services.job_score_client import (
+from app.services.jobs.company_catalog import is_catalog_stale, upsert_uat_jobs_snapshot
+from app.services.jobs.job_score_client import (
     close_uat_http_client,
     fetch_all_uat_jobs_readonly,
     get_background_uat_semaphore,

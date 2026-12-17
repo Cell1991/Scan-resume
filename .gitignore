@@ -7,8 +7,6 @@ Thumbs.db
 .env.local
 .env.*.local
 
-# Test fixtures
-
 # Node / Vite
 node_modules/
 apps/web-vue2/dist/

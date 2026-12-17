@@ -5,7 +5,7 @@ import fitz
 import pytest
 
 from app.core.config import Settings
-from app.services.file_validator import FileValidationError, validate_upload_bytes
+from app.services.reading.file_validator import FileValidationError, validate_upload_bytes
 
 
 def _make_minimal_pdf(text: str = "Hello Resume", encrypt: bool = False) -> bytes:

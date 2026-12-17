@@ -20,7 +20,7 @@ from app.schemas.scan import (
     SkillEvidenceItem,
     SkillGapResult,
 )
-from app.services.ats_scorer import (
+from app.services.scoring.ats_scorer import (
     HARD_SKILL_ALIASES,
     METRIC_RE,
     SOFT_SKILL_ALIASES,

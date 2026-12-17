@@ -1,11 +1,11 @@
 from datetime import date
 
-from app.services.application_form import (
+from app.services.extraction.application_form import (
     extract_application_form,
     extract_work_history,
     parse_address,
 )
-from app.services.section_parser import (
+from app.services.extraction.section_parser import (
     extract_contact_info,
     extract_date_of_birth,
     normalize_text,

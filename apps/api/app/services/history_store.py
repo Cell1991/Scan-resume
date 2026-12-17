@@ -9,7 +9,7 @@ from typing import Iterator
 import uuid
 
 from app.core.config import get_settings
-from app.services.application_form import fill_address_street
+from app.services.extraction.application_form import fill_address_street
 from app.schemas.scan import (
     SaveScanRequest,
     ScanHistoryDetail,

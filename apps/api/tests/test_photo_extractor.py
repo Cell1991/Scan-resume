@@ -5,7 +5,7 @@ import cv2
 import fitz
 import numpy as np
 
-from app.services.photo_extractor import extract_candidate_photo
+from app.services.reading.photo_extractor import extract_candidate_photo
 
 
 def _make_portrait_bgr(width: int = 240, height: int = 300) -> np.ndarray:
@@ -64,7 +64,7 @@ def test_extract_photo_from_docx_media() -> None:
 def test_extract_photo_from_image_and_scanned_pdf_via_face_detector(monkeypatch) -> None:
     # Mock Haar face detection proportionally to verify image-resume & scanned-PDF crop pipeline
     monkeypatch.setattr(
-        "app.services.photo_extractor._detect_faces_bgr",
+        "app.services.reading.photo_extractor._detect_faces_bgr",
         lambda bgr: [
             (
                 int(420 * bgr.shape[1] / 600),
@@ -101,7 +101,7 @@ def test_extract_photo_from_image_and_scanned_pdf_via_face_detector(monkeypatch)
 def test_face_detector_uses_local_contrast_not_global_equalize(monkeypatch) -> None:
     """A global equalizeHist on a mostly white page washed out the portrait so no face was found.
     The detector must hand the cascade a CLAHE (local contrast) image instead."""
-    from app.services import photo_extractor as pe
+    from app.services.reading import photo_extractor as pe
 
     page = np.full((1000, 700, 3), 250, dtype=np.uint8)
     page[100:300, 80:240] = _make_portrait_bgr(160, 200)
@@ -125,7 +125,7 @@ def test_face_detector_uses_local_contrast_not_global_equalize(monkeypatch) -> N
 
 def test_face_crop_stops_at_photo_edges_not_heading_below() -> None:
     """The padded head-and-shoulders box used to run past the photo into the heading under it."""
-    from app.services.photo_extractor import _crop_face_portrait
+    from app.services.reading.photo_extractor import _crop_face_portrait
 
     page = np.full((900, 700, 3), 255, dtype=np.uint8)
     px1, py1, px2, py2 = 100, 60, 315, 305  # photo on the page
@@ -144,7 +144,7 @@ def test_face_crop_stops_at_photo_edges_not_heading_below() -> None:
 
 
 def test_face_crop_keeps_padding_when_photo_fills_the_image() -> None:
-    from app.services.photo_extractor import _crop_face_portrait
+    from app.services.reading.photo_extractor import _crop_face_portrait
 
     photo = _make_portrait_bgr(400, 500)
     crop = _crop_face_portrait(photo, [(140, 120, 120, 120)])

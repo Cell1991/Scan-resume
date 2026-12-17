@@ -25,8 +25,8 @@ from app.schemas.scan import (
     SkillsCatalogResponse,
     TipLevel,
 )
-from app.services.application_form import extract_application_form, fill_address_street
-from app.services.ats_scorer import (
+from app.services.extraction.application_form import extract_application_form, fill_address_street
+from app.services.scoring.ats_scorer import (
     compute_ats_match,
     evaluate_bullet_impact,
     extract_all_resume_skills,
@@ -34,25 +34,25 @@ from app.services.ats_scorer import (
     match_explicit_criteria,
     score_to_grade,
 )
-from app.services.company_catalog import get_catalog_stats, upsert_uat_jobs_snapshot
-from app.services.file_validator import FileValidationError, validate_upload_bytes
-from app.services.hr_analyzer import build_hr_decision, extract_candidate_profile
-from app.services.job_recommender import recommend_jobs_exact_criteria
-from app.services.job_score_client import (
+from app.services.jobs.company_catalog import get_catalog_stats, upsert_uat_jobs_snapshot
+from app.services.reading.file_validator import FileValidationError, validate_upload_bytes
+from app.services.scoring.hr_analyzer import build_hr_decision, extract_candidate_profile
+from app.services.jobs.job_recommender import recommend_jobs_exact_criteria
+from app.services.jobs.job_score_client import (
     JobScoreSecurityError,
     JobScoreUpstreamError,
     fetch_all_uat_jobs_readonly,
 )
-from app.services.llm_client import generate_deterministic_critique
-from app.services.pdf_parser import parse_resume_bytes
-from app.services.photo_extractor import extract_candidate_photo
-from app.services.scan_scorer import (
+from app.services.scoring.llm_client import generate_deterministic_critique
+from app.services.reading.pdf_parser import parse_resume_bytes
+from app.services.reading.photo_extractor import extract_candidate_photo
+from app.services.scoring.scan_scorer import (
     apply_experience_penalty,
     build_scan_metrics,
     build_skill_gap_tips,
     compute_criteria_keyword_score,
 )
-from app.services.section_parser import extract_bullets, segment_sections
+from app.services.extraction.section_parser import extract_bullets, segment_sections
 
 router = APIRouter()
 
