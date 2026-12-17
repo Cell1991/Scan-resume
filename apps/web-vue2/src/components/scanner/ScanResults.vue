@@ -334,50 +334,8 @@
       </div>
       </div>
 
-      <!-- SEGMENTED TABS -->
-      <div class="no-print">
-        <div role="tablist" aria-label="หมวดผลประเมิน" class="nx-tabs">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="tab === 0 ? 'true' : 'false'"
-            class="nx-tab"
-            :class="{ 'nx-tab--active': tab === 0 }"
-            @click="tab = 0"
-          >
-            ข้อมูลผู้สมัคร
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="tab === 1 ? 'true' : 'false'"
-            class="nx-tab"
-            :class="{ 'nx-tab--active': tab === 1 }"
-            @click="tab = 1"
-          >
-            แนวทางสัมภาษณ์
-            <span v-if="questions.length > 0" class="tabular-nums" style="font-size: 12px; opacity: 0.7">
-              {{ questions.length }}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="tab === 2 ? 'true' : 'false'"
-            class="nx-tab"
-            :class="{ 'nx-tab--active': tab === 2 }"
-            @click="tab = 2"
-          >
-            โครงสร้างเอกสาร
-            <span v-if="(report.tips || []).length > 0" class="tabular-nums" style="font-size: 12px; opacity: 0.7">
-              {{ (report.tips || []).length }}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      <!-- TAB 1: FULL-WIDTH CANDIDATE INFO + RECOMMENDED JOBS -->
-      <div v-if="tab === 0" class="d-flex flex-column" style="gap: 16px">
+      <!-- CANDIDATE INFO + RECOMMENDED JOBS -->
+      <div class="d-flex flex-column" style="gap: 16px">
         <CandidateInfoCard
           :info="cleanInfo"
           :form="report.applicationForm"
@@ -423,66 +381,6 @@
               </span>
             </button>
           </div>
-        </div>
-      </div>
-
-      <!-- TAB 2: INTERVIEW GUIDE -->
-      <div v-else-if="tab === 1" class="d-flex flex-column" style="gap: 16px">
-        <div class="overview-two-col">
-          <div class="iscan-card pa-5">
-            <h3 class="mb-3 font-weight-bold" style="font-size: 15px; color: #14161c">จุดแข็งเด่น</h3>
-            <ul class="pl-4 mb-0" style="font-size: 14px; line-height: 1.65; color: #3a3f4b">
-              <li v-for="(s, i) in (report.hrDecision?.strengths || [])" :key="i" class="mb-2">{{ s }}</li>
-              <li v-if="!(report.hrDecision?.strengths || []).length" style="color: #5d6270; list-style: none">—</li>
-            </ul>
-          </div>
-          <div class="iscan-card pa-5">
-            <h3 class="mb-3 font-weight-bold" style="font-size: 15px; color: #14161c">จุดสังเกตที่ควรถามเพิ่ม</h3>
-            <ul class="pl-4 mb-0" style="font-size: 14px; line-height: 1.65; color: #3a3f4b">
-              <li v-for="(f, i) in (report.hrDecision?.red_flags || [])" :key="i" class="mb-2">{{ f }}</li>
-              <li v-if="!(report.hrDecision?.red_flags || []).length" style="color: #1e6b34; list-style: none">
-                ไม่พบจุดเสี่ยงสำคัญในเบื้องต้น
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="iscan-card pa-5">
-          <h3 class="mb-3 font-weight-bold" style="font-size: 15px; color: #14161c">คำถามสัมภาษณ์แนะนำ</h3>
-          <div v-if="questions.length === 0" style="font-size: 14px; color: #5d6270">—</div>
-          <div
-            v-for="(q, idx) in questions"
-            :key="idx"
-            class="py-3"
-            :style="idx > 0 ? 'border-top: 1px solid #eef0f3' : ''"
-          >
-            <div class="d-flex flex-wrap align-center mb-1" style="gap: 8px; font-size: 12px; color: #5d6270">
-              <span class="font-weight-bold tabular-nums" style="color: #14161c">#{{ idx + 1 }}</span>
-              <span class="font-weight-medium" style="color: #2347c8">{{ q.tag }}</span>
-              <span>· {{ q.topic }}</span>
-            </div>
-            <div style="font-size: 15px; font-weight: 500; line-height: 1.65; color: #14161c">{{ q.question }}</div>
-            <div v-if="q.hint" class="mt-1" style="font-size: 13px; color: #5d6270">แนวทางฟังคำตอบ — {{ q.hint }}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB 3: ATS STRUCTURE -->
-      <div v-else class="iscan-card pa-5">
-        <h3 class="mb-3 font-weight-bold" style="font-size: 15px; color: #14161c">
-          โครงสร้างเอกสาร ({{ (report.tips || []).length }} รายการ)
-        </h3>
-        <div v-if="!(report.tips || []).length" style="font-size: 14px; color: #1e6b34">
-          โครงสร้างเอกสารผ่านเกณฑ์มาตรฐานเรียบร้อยดี
-        </div>
-        <div
-          v-for="(t, i) in (report.tips || [])"
-          :key="i"
-          class="py-3"
-          :style="i > 0 ? 'border-top: 1px solid #eef0f3' : ''"
-        >
-          <div class="font-weight-bold" style="font-size: 14px; color: #14161c">{{ t.title }}</div>
-          <div class="mt-1" style="font-size: 13.5px; color: #5d6270; line-height: 1.6">{{ t.body }}</div>
         </div>
       </div>
 
@@ -550,7 +448,6 @@ export default {
   },
   data() {
     return {
-      tab: 0,
       previewOpen: false,
       inviteOpen: false,
       selectedSkill: null,
@@ -594,9 +491,6 @@ export default {
       if (!this.selectedSkill) return null;
       const ev = this.report?.hrDecision?.skill_evidence || [];
       return ev.find((x) => x.skill.toLowerCase() === this.selectedSkill.toLowerCase()) || null;
-    },
-    questions() {
-      return this.report?.hrDecision?.interview_questions || [];
     },
   },
   watch: {
