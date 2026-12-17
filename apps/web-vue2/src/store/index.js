@@ -1,11 +1,13 @@
 import Vue from "vue";
 import Vuex from "vuex";
 import {
+  checkDuplicateCandidates,
   fetchCompanyCriteria,
   reevaluateScanReport,
   scanResume,
 } from "@/services/api";
-import { MAX_BATCH_FILES } from "@/utils/scanner";
+import { compareIdentities, toIdentity } from "@/utils/duplicates";
+import { candidateDisplayName, MAX_BATCH_FILES } from "@/utils/scanner";
 
 Vue.use(Vuex);
 
@@ -48,6 +50,49 @@ async function runLimited(ids, worker, limit = MAX_PARALLEL_SCANS) {
   });
   await Promise.all(runners);
 }
+
+function entryContact(entry) {
+  const value = (label) => entry.report.info?.find((r) => r.label === label)?.value || "";
+  return { name: value("ชื่อผู้สมัคร"), email: value("อีเมล"), phone: value("เบอร์โทรศัพท์") };
+}
+
+const certainFirst = (a, b) => (a.level === b.level ? 0 : a.level === "certain" ? -1 : 1);
+
+/** Repeats inside the current batch: same email or phone, or the same full name. */
+function findBatchDuplicates(done) {
+  const ids = done.map((e) => ({ key: e.id, identity: toIdentity(entryContact(e)) }));
+  const result = {};
+  for (const a of ids) {
+    result[a.key] = ids
+      .filter((b) => b.key !== a.key)
+      .map((b) => ({ key: b.key, ...compareIdentities(a.identity, b.identity) }))
+      .filter((m) => m.level)
+      .sort(certainFirst);
+  }
+  return result;
+}
+
+/** Saved records matching an entry's exact email (certain) or exact name (possible). */
+function historyFor(entry, matches) {
+  const { name, email } = entryContact(entry);
+  const lowerEmail = email.trim().toLowerCase();
+  const ownId = entry.saveStatus === "shortlisted" ? entry.savedId : "";
+  const byId = new Map();
+  for (const m of matches) {
+    const hit =
+      (m.matched_by === "email" && m.value === lowerEmail) ||
+      (m.matched_by === "name" && m.value === name.trim());
+    if (!hit || m.id === ownId) continue;
+    const found = byId.get(m.id) || { ...m, reasons: [] };
+    found.reasons.push(m.matched_by);
+    found.level = found.reasons.includes("email") ? "certain" : "possible";
+    byId.set(m.id, found);
+  }
+  return [...byId.values()].sort(certainFirst);
+}
+
+let duplicateCheckRunning = false;
+let duplicateCheckQueued = false;
 
 const SESSION_KEY = "iscan:scannerSession:v1";
 
@@ -124,8 +169,34 @@ const store = new Vuex.Store({
     selectedId: initialSession ? initialSession.selectedId : null,
     fileError: null,
     loadingProfiles: false,
+    duplicates: {},
+    duplicateCheckFailed: false,
   },
   getters: {
+    /** entryId -> { level, batch, history, historyTotal }, only for repeated candidates. */
+    duplicateInfo(state) {
+      const live = new Map(state.entries.map((e) => [e.id, e]));
+      const info = {};
+      for (const entry of state.entries) {
+        const found = state.duplicates[entry.id];
+        if (!found || !entry.report) continue;
+        const batch = found.batch
+          .filter((m) => live.get(m.key)?.report)
+          .map((m) => {
+            const other = live.get(m.key);
+            return { ...m, name: candidateDisplayName(other), filename: other.name };
+          });
+        const matches = [...batch, ...found.history];
+        if (!matches.length) continue;
+        info[entry.id] = {
+          level: matches.some((m) => m.level === "certain") ? "certain" : "possible",
+          batch,
+          history: found.history,
+          historyTotal: found.history.length,
+        };
+      }
+      return info;
+    },
     defaultProfile(state) {
       return (
         state.profiles.find((p) => p.id === state.defaultProfileId) ||
@@ -174,6 +245,13 @@ const store = new Vuex.Store({
     },
     SET_SELECTED_ID(state, id) {
       state.selectedId = id;
+    },
+    SET_DUPLICATES(state, results) {
+      state.duplicates = Object.fromEntries(results.map((r) => [r.key, r]));
+      state.duplicateCheckFailed = false;
+    },
+    SET_DUPLICATE_CHECK_FAILED(state) {
+      state.duplicateCheckFailed = true;
     },
     SET_FILE_ERROR(state, err) {
       state.fileError = err;
@@ -276,6 +354,38 @@ const store = new Vuex.Store({
         });
       }
     },
+    /** One request at a time; changes made meanwhile trigger one more round. */
+    async checkDuplicates({ commit, state }) {
+      if (duplicateCheckRunning) {
+        duplicateCheckQueued = true;
+        return;
+      }
+      duplicateCheckRunning = true;
+      try {
+        do {
+          duplicateCheckQueued = false;
+          const done = state.entries.filter((e) => e.status === "done" && e.report);
+          try {
+            const contacts = done.map(entryContact);
+            const matches = done.length
+              ? await checkDuplicateCandidates({
+                  emails: contacts.map((c) => c.email.trim().toLowerCase()),
+                  names: contacts.map((c) => c.name.trim()),
+                })
+              : [];
+            const batch = findBatchDuplicates(done);
+            commit(
+              "SET_DUPLICATES",
+              done.map((e) => ({ key: e.id, batch: batch[e.id], history: historyFor(e, matches) }))
+            );
+          } catch {
+            commit("SET_DUPLICATE_CHECK_FAILED");
+          }
+        } while (duplicateCheckQueued);
+      } finally {
+        duplicateCheckRunning = false;
+      }
+    },
     async rescanAll({ dispatch, state }) {
       await runLimited(
         state.entries.map((e) => e.id),
@@ -351,6 +461,9 @@ store.subscribe((mutation, state) => {
   if (PERSIST_MUTATIONS.has(mutation.type)) {
     saveSession(state);
   }
+  // A finished scan or a save can change who counts as a repeat
+  const patch = mutation.type === "UPDATE_ENTRY" ? mutation.payload.patch : null;
+  if (patch && (patch.report || patch.saveStatus)) store.dispatch("checkDuplicates");
 });
 
 export default store;

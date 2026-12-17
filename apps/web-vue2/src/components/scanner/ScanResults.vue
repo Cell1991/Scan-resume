@@ -85,37 +85,39 @@
           </div>
         </div>
 
-        <!-- Duplicate Candidate Alert (from MongoDB history) -->
+        <!-- Duplicate candidate alert: other files in this batch + saved history -->
         <div
-          v-if="!readOnly && duplicateMatch"
+          v-if="!readOnly && duplicate"
           class="no-print history-notice"
+          :class="{ 'history-notice--certain': duplicate.level === 'certain' }"
+          role="status"
         >
-          <div class="history-notice-main">
-            <span class="history-notice-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9" />
-                <polyline points="12 7 12 12 15.5 14" />
-              </svg>
-            </span>
-            <span class="history-notice-title">พบประวัติผู้สมัครรายนี้ในระบบแล้ว</span>
-            <span class="history-notice-sep" aria-hidden="true">·</span>
-            <span class="history-notice-job">{{ duplicateMatch.job_title || duplicateMatch.filename }}</span>
-            <span
-              class="history-status-pill"
-              :class="`is-${duplicateMatch.status || 'new'}`"
-            >
-              {{ duplicateStatusLabel }}
-            </span>
-            <span v-if="duplicateMatch.notes" class="history-notice-note">
-              “{{ duplicateMatch.notes }}”
-            </span>
+          <div class="history-notice-body">
+            <div class="history-notice-title">
+              {{ duplicate.level === "certain" ? "ผู้สมัครซ้ำ" : "อาจเป็นผู้สมัครซ้ำ (ชื่อเหมือนกัน กรุณาตรวจสอบ)" }}
+            </div>
+            <div v-for="m in duplicate.batch" :key="`b-${m.key}`" class="history-notice-main">
+              <span>ในรายการสแกนนี้:</span>
+              <button type="button" class="history-notice-link" @click="$emit('select-entry', m.key)">
+                {{ m.filename }}
+              </button>
+              <span class="history-notice-note">{{ reasonText(m.reasons) }}</span>
+            </div>
+            <div v-for="m in duplicate.history" :key="`h-${m.id}`" class="history-notice-main">
+              <span>เคยบันทึกไว้ {{ savedDate(m.created_at) }}:</span>
+              <span class="history-notice-job">{{ m.job_title || m.filename }}</span>
+              <span class="history-status-pill" :class="`is-${m.status || 'new'}`">
+                {{ statusLabel(m.status) }}
+              </span>
+              <span class="history-notice-note">{{ reasonText(m.reasons) }}</span>
+              <span v-if="m.notes" class="history-notice-note">“{{ m.notes }}”</span>
+            </div>
+            <div v-if="duplicate.historyTotal > duplicate.history.length" class="history-notice-note">
+              และอีก {{ duplicate.historyTotal - duplicate.history.length }} รายการในประวัติ
+            </div>
           </div>
-          <router-link to="/history" class="history-notice-link">
-            <span>ดูในประวัติ</span>
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="5" y1="12" x2="19" y2="12" />
-              <polyline points="13 6 19 12 13 18" />
-            </svg>
+          <router-link v-if="duplicate.history.length" to="/history" class="history-notice-link">
+            ดูในประวัติ
           </router-link>
         </div>
 
@@ -513,9 +515,9 @@
 </template>
 
 <script>
-import { listScanHistory, recommendJobsFromText, saveScanHistory } from "@/services/api";
+import { recommendJobsFromText, saveScanHistory } from "@/services/api";
 import { normalizeInfoRows } from "@/utils/educationParser";
-import { buildHeroBars, buildSkillTiers, getVerdictMeta } from "@/utils/scanner";
+import { buildHeroBars, buildSkillTiers, duplicateReasonText, getVerdictMeta } from "@/utils/scanner";
 import CandidateInfoCard from "./CandidateInfoCard.vue";
 import CandidatePrintReport from "./CandidatePrintReport.vue";
 import InviteMessageModal from "./InviteMessageModal.vue";
@@ -525,6 +527,13 @@ const SENIORITY_TH = {
   Senior: "ระดับอาวุโส",
   "Mid-Level": "ระดับกลาง",
   Junior: "ระดับเริ่มต้น",
+};
+
+const STATUS_TH = {
+  new: "รอตรวจ",
+  shortlisted: "คัดเลือกแล้ว",
+  interview: "นัดสัมภาษณ์",
+  rejected: "ไม่ผ่าน",
 };
 
 export default {
@@ -537,6 +546,7 @@ export default {
     fileUrl: { type: String, default: null },
     readOnly: { type: Boolean, default: false },
     initialSaveStatus: { type: String, default: "idle" },
+    duplicate: { type: Object, default: null },
   },
   data() {
     return {
@@ -545,7 +555,6 @@ export default {
       inviteOpen: false,
       selectedSkill: null,
       aiJobs: [],
-      duplicateMatch: null,
       saveState: this.initialSaveStatus || "idle",
       ringCirc: 2 * Math.PI * 52,
     };
@@ -589,15 +598,6 @@ export default {
     questions() {
       return this.report?.hrDecision?.interview_questions || [];
     },
-    duplicateStatusLabel() {
-      const map = {
-        new: "รอตรวจ",
-        shortlisted: "คัดเลือกแล้ว",
-        interview: "นัดสัมภาษณ์",
-        rejected: "ไม่ผ่าน",
-      };
-      return map[this.duplicateMatch?.status] || "รอตรวจ";
-    },
   },
   watch: {
     "report.extractedText": {
@@ -605,7 +605,6 @@ export default {
       handler(raw) {
         this.selectedSkill = null;
         this.loadRecommendations(raw);
-        if (!this.readOnly) this.checkDuplicate();
       },
     },
     initialSaveStatus(val) {
@@ -624,36 +623,27 @@ export default {
       const res = await recommendJobsFromText(raw, 4, this.jobTitle);
       this.aiJobs = res.available ? res.items : [];
     },
-    async checkDuplicate() {
-      this.duplicateMatch = null;
-      const email = (this.candidateEmail || "").trim().toLowerCase();
-      const name = (this.candidateName || "").trim().toLowerCase();
-      const q = email && email !== "ไม่พบ" ? email : name;
-      if (!q || q === "ผู้สมัคร") return;
-      try {
-        const rows = await listScanHistory({ q, limit: 5 });
-        const hit = (rows || []).find((r) => {
-          const rEmail = (r.email || "").trim().toLowerCase();
-          const rName = (r.candidate_name || "").trim().toLowerCase();
-          if (email && email !== "ไม่พบ" && rEmail) return rEmail === email;
-          return name && rName === name;
-        });
-        this.duplicateMatch = hit || null;
-      } catch {
-        this.duplicateMatch = null;
-      }
+    reasonText: duplicateReasonText,
+    statusLabel(status) {
+      return STATUS_TH[status] || STATUS_TH.new;
+    },
+    savedDate(iso) {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime())
+        ? ""
+        : d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
     },
     async handleSave() {
       this.saveState = "saving";
       try {
-        await saveScanHistory({
+        const saved = await saveScanHistory({
           filename: this.filename,
           job_title: this.jobTitle,
           status: "shortlisted",
           report: this.report,
         });
         this.saveState = "shortlisted";
-        this.$emit("saved", "shortlisted");
+        this.$emit("saved", { saveStatus: "shortlisted", savedId: saved.id });
       } catch {
         this.saveState = "idle";
       }
@@ -869,20 +859,24 @@ export default {
   color: #4b5563;
 }
 
+.history-notice--certain {
+  background: #fff7ed;
+  border-color: #f3cfa9;
+}
+
+.history-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
 .history-notice-main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 4px 8px;
   min-width: 0;
-}
-
-.history-notice-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #64748b;
-  flex-shrink: 0;
 }
 
 .history-notice-title {
@@ -890,8 +884,8 @@ export default {
   color: #14161c;
 }
 
-.history-notice-sep {
-  color: #cbd5e1;
+.history-notice--certain .history-notice-title {
+  color: #9a4a06;
 }
 
 .history-notice-job {
@@ -931,28 +925,21 @@ export default {
 }
 
 .history-notice-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   flex-shrink: 0;
-  padding: 4px 10px;
-  border-radius: 8px;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
   font-size: 12.5px;
   font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
   color: #2347c8;
   text-decoration: none;
-  transition: background-color 150ms ease, transform 150ms ease;
+  cursor: pointer;
 }
 
 .history-notice-link:hover {
-  background: #eef2ff;
-}
-
-.history-notice-link:hover svg {
-  transform: translateX(2px);
-}
-
-.history-notice-link svg {
-  transition: transform 150ms ease;
+  text-decoration: underline;
 }
 </style>

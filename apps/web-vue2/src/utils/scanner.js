@@ -122,6 +122,13 @@ export function candidateDisplayName(entry) {
   return entry?.name || "";
 }
 
+const DUPLICATE_REASON_LABEL = { email: "อีเมล", phone: "เบอร์โทร", name: "ชื่อ-นามสกุล" };
+
+/** "ตรงกัน: อีเมล, เบอร์โทร" */
+export function duplicateReasonText(reasons) {
+  return `ตรงกัน: ${(reasons || []).map((r) => DUPLICATE_REASON_LABEL[r] || r).join(", ")}`;
+}
+
 export function formatBytes(bytes) {
   return bytes >= 1024 * 1024
     ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`

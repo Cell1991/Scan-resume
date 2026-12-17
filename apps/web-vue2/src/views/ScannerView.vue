@@ -211,6 +211,21 @@
             </button>
           </nav>
 
+          <button
+            v-if="duplicateIds.length"
+            type="button"
+            class="dup-banner"
+            title="คลิกเพื่อดูไฟล์ที่ซ้ำทีละไฟล์"
+            @click="showNextDuplicate"
+          >
+            <span role="status">พบผู้สมัครที่อาจซ้ำ {{ duplicateIds.length }} ไฟล์</span>
+            <span class="dup-banner-action">ดูทีละไฟล์</span>
+          </button>
+          <div v-if="duplicateCheckFailed" class="dup-failed" role="status">
+            ตรวจผู้สมัครซ้ำไม่สำเร็จ
+            <button type="button" @click="$store.dispatch('checkDuplicates')">ลองใหม่</button>
+          </div>
+
           <div
             class="d-flex flex-column scanner-queue-list"
             :class="{ 'scanner-queue-list--paged': totalPages > 1 }"
@@ -248,6 +263,14 @@
                   :style="{ color: isHighlighted(entry.id) ? '#16308f' : '#14161c' }"
                 >
                   {{ displayName(entry) }}
+                </span>
+
+                <span
+                  v-if="duplicateInfo[entry.id]"
+                  class="dup-badge"
+                  :class="{ 'dup-badge--certain': duplicateInfo[entry.id].level === 'certain' }"
+                >
+                  {{ duplicateInfo[entry.id].level === "certain" ? "ซ้ำ" : "อาจซ้ำ" }}
                 </span>
 
                 <span
@@ -494,7 +517,9 @@
           :job-title="selectedEntry.jobTitle"
           :file-url="previewUrl"
           :initial-save-status="selectedEntry.saveStatus"
-          @saved="(s) => $store.commit('UPDATE_ENTRY', { id: selectedEntry.id, patch: { saveStatus: s } })"
+          :duplicate="duplicateInfo[selectedEntry.id] || null"
+          @saved="(patch) => $store.commit('UPDATE_ENTRY', { id: selectedEntry.id, patch })"
+          @select-entry="focusEntry"
           @select-recommended-job="onSelectRecommendedJob"
         />
       </section>
@@ -565,8 +590,11 @@ export default {
     };
   },
   computed: {
-    ...mapState(["entries", "profiles", "fileError"]),
-    ...mapGetters(["selectedEntry", "defaultProfile", "isScanningAny"]),
+    ...mapState(["entries", "profiles", "fileError", "duplicateCheckFailed"]),
+    ...mapGetters(["selectedEntry", "defaultProfile", "isScanningAny", "duplicateInfo"]),
+    duplicateIds() {
+      return this.entries.filter((e) => this.duplicateInfo[e.id]).map((e) => e.id);
+    },
     defaultProfileId() {
       return this.$store.state.defaultProfileId || "";
     },
@@ -636,6 +664,8 @@ export default {
   },
   mounted() {
     document.addEventListener("keydown", this.onGlobalKeyDown, true);
+    // Saved candidates may have changed since the last visit
+    if (this.entries.length) this.$store.dispatch("checkDuplicates");
   },
   beforeDestroy() {
     document.removeEventListener("keydown", this.onGlobalKeyDown, true);
@@ -695,6 +725,17 @@ export default {
       if (this.activeMultiIds.length > 0) this.multiSelectedIds = [];
       this.lastAnchorId = entryId;
       this.$store.commit("SET_SELECTED_ID", entryId);
+    },
+    focusEntry(entryId) {
+      const idx = this.entries.findIndex((e) => e.id === entryId);
+      if (idx < 0) return;
+      this.goToPage(Math.floor(idx / PAGE_SIZE) + 1);
+      this.selectSingle(entryId);
+    },
+    showNextDuplicate() {
+      const ids = this.duplicateIds;
+      // Not on a duplicate yet: indexOf gives -1, so this starts at the first one
+      this.focusEntry(ids[(ids.indexOf(this.selectedEntry?.id) + 1) % ids.length]);
     },
     toggleMultiSelect(entryId) {
       this.multiSelectedIds = computeToggleIds(
@@ -1054,6 +1095,53 @@ export default {
 .rank-badge--multi {
   background: #2347c8 !important;
   color: #ffffff !important;
+}
+
+.dup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border: 1px solid #f3cfa9;
+  border-radius: 10px;
+  background: #fff7ed;
+  color: #9a4a06;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dup-banner-action {
+  flex-shrink: 0;
+  text-decoration: underline;
+}
+
+.dup-failed {
+  font-size: 12px;
+  color: #b42318;
+}
+
+.dup-failed button {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.dup-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: #edf0f5;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dup-badge--certain {
+  background: #fff1e5;
+  color: #9a4a06;
 }
 
 .score-pill {

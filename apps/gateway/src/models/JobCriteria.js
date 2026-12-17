@@ -10,6 +10,9 @@ const jobCriteriaSchema = new mongoose.Schema(
     mustHaveSkills: { type: [String], default: [] },
     softSkills: { type: [String], default: [] },
     minExperienceYears: { type: Number, default: 0, min: 0 },
+    // 0 = not set
+    maxSalaryBudget: { type: Number, default: 0, min: 0 },
+    minToeicScore: { type: Number, default: 0, min: 0, max: 990 },
     categories: { type: [String], default: [] },
     source: { type: String, enum: ["uat", "custom"], default: "custom" },
     isCustom: { type: Boolean, default: false, index: true },
@@ -29,6 +32,8 @@ jobCriteriaSchema.methods.toApi = function toApi() {
     mustHaveSkills: this.mustHaveSkills || [],
     softSkills: this.softSkills || [],
     minExperienceYears: Number(this.minExperienceYears || 0),
+    maxSalaryBudget: Number(this.maxSalaryBudget || 0),
+    minToeicScore: Number(this.minToeicScore || 0),
     categories: this.categories || [],
     source: this.source || "custom",
     isCustom: Boolean(this.isCustom),

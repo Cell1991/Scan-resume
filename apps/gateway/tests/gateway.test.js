@@ -134,3 +134,177 @@ test("MongoDB JobCriteria CRUD lifecycle works end-to-end", async () => {
   const delJson = await delRes.json();
   assert.equal(delJson.deleted, true);
 });
+
+async function checkDuplicates(body) {
+  const res = await fetch(`${baseUrl}/api/scans/check-duplicates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function saveScan(name, email, jobTitle, status) {
+  const res = await fetch(`${baseUrl}/api/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: `${jobTitle}.pdf`,
+      job_title: jobTitle,
+      status,
+      report: {
+        score: 50,
+        info: [
+          { label: "ชื่อผู้สมัคร", value: name },
+          { label: "อีเมล", value: email },
+        ],
+      },
+    }),
+  });
+  return res.json();
+}
+
+test("check-duplicates returns the latest saved record per email and name", async () => {
+  await ScanHistory.deleteMany({});
+  await saveScan("สมชาย ใจดี", "Somchai@Example.com", "Accountant", "rejected");
+  await new Promise((r) => setTimeout(r, 15));
+  const latest = await saveScan("สมชาย ใจดี", "somchai@example.com", "Auditor", "interview");
+  await saveScan("มานี มีนา", "manee@example.com", "HR", "new");
+
+  const { status, body } = await checkDuplicates({
+    emails: [" SOMCHAI@example.com ", "nobody@example.com", "ไม่พบ"],
+    names: ["มานี มีนา", "ไม่พบในส่วนหัว"],
+  });
+  assert.equal(status, 200);
+  assert.equal(body.matches.length, 2, "both spellings of one email count once");
+
+  const byEmail = body.matches.find((m) => m.matched_by === "email");
+  assert.equal(byEmail.value, "somchai@example.com");
+  assert.equal(byEmail.id, latest.id);
+  assert.deepEqual(
+    Object.keys(byEmail).sort(),
+    ["candidate_name", "created_at", "id", "job_title", "matched_by", "notes", "status", "value"]
+  );
+  assert.equal(byEmail.job_title, "Auditor");
+  assert.equal(byEmail.status, "interview");
+
+  const byName = body.matches.find((m) => m.matched_by === "name");
+  assert.equal(byName.candidate_name, "มานี มีนา");
+
+  assert.deepEqual((await checkDuplicates({})).body.matches, []);
+  assert.deepEqual((await checkDuplicates({ emails: ["ไม่พบ"], names: [] })).body.matches, []);
+  assert.equal((await checkDuplicates({ emails: "a@b.co" })).status, 400);
+  assert.equal(
+    (await checkDuplicates({ emails: Array.from({ length: 501 }, (_, i) => `u${i}@x.co`) })).status,
+    400
+  );
+
+  const indexes = await ScanHistory.collection.indexes();
+  assert.ok(indexes.some((ix) => JSON.stringify(ix.key) === JSON.stringify({ email: 1, created_at: -1 })));
+});
+
+test("interview scorecard is validated, saved and returned", async () => {
+  const created = await ScanHistory.create({
+    candidate_name: "ผู้สมัครทดสอบ",
+    report: { score: 70, info: [] },
+  });
+  const patch = (body) =>
+    fetch(`${baseUrl}/api/scans/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const okRes = await patch({
+    interviewerName: "  หัวหน้าทีม  ",
+    interviewScorecard: [
+      { question: "อธิบาย REST API", tag: "technical", rating: 4, comment: "ตอบชัด" },
+      { question: "ทำงานเป็นทีม", tag: "soft", rating: 5 },
+    ],
+  });
+  assert.equal(okRes.status, 200);
+  const summary = await okRes.json();
+  assert.equal(summary.interviewerName, "หัวหน้าทีม");
+  assert.equal(summary.interviewScorecard.length, 2);
+  assert.deepEqual(summary.interviewScorecard[1], {
+    question: "ทำงานเป็นทีม",
+    tag: "soft",
+    rating: 5,
+    comment: "",
+  });
+
+  for (const bad of [
+    { interviewScorecard: [{ question: "x", rating: 0 }] },
+    { interviewScorecard: [{ question: "x", rating: 6 }] },
+    { interviewScorecard: [{ question: "x", rating: 3.5 }] },
+    { interviewScorecard: [{ question: "x" }] },
+    { interviewScorecard: "ดีมาก" },
+    { interviewScorecard: Array.from({ length: 51 }, () => ({ rating: 3 })) },
+  ]) {
+    assert.equal((await patch(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
+  }
+
+  const detail = await (await fetch(`${baseUrl}/api/scans/${created.id}`)).json();
+  assert.equal(detail.interviewScorecard.length, 2, "rejected updates must not change data");
+  assert.equal(detail.interviewScorecard[0].rating, 4);
+
+  // Older records without the fields still read cleanly
+  const legacy = await ScanHistory.collection.insertOne({
+    candidate_name: "เก่า",
+    status: "new",
+    report: { score: 1 },
+    created_at: new Date(),
+  });
+  const legacyDetail = await (await fetch(`${baseUrl}/api/scans/${legacy.insertedId}`)).json();
+  assert.deepEqual(legacyDetail.interviewScorecard, []);
+  assert.equal(legacyDetail.interviewerName, "");
+});
+
+test("job criteria keep salary budget and TOEIC minimum", async () => {
+  const body = {
+    jobTitle: "Accountant",
+    hardSkills: ["Excel"],
+    maxSalaryBudget: 35000,
+    minToeicScore: 600,
+  };
+  const created = await (
+    await fetch(`${baseUrl}/api/criteria`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json();
+  assert.equal(created.maxSalaryBudget, 35000);
+  assert.equal(created.minToeicScore, 600);
+
+  const put = (extra) =>
+    fetch(`${baseUrl}/api/criteria/${created.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, ...extra }),
+    }).then((r) => r.json());
+  assert.equal((await put({ maxSalaryBudget: 42000 })).maxSalaryBudget, 42000);
+  const clamped = await put({ minToeicScore: 5000, maxSalaryBudget: -1 });
+  assert.equal(clamped.minToeicScore, 990);
+  assert.equal(clamped.maxSalaryBudget, 0);
+  const unset = await put({ maxSalaryBudget: undefined, minToeicScore: "abc" });
+  assert.deepEqual([unset.maxSalaryBudget, unset.minToeicScore], [0, 0]);
+
+  const listed = await (await fetch(`${baseUrl}/api/criteria?q=Accountant`)).json();
+  const found = listed.profiles.find((p) => p.id === created.id);
+  assert.deepEqual([found.maxSalaryBudget, found.minToeicScore], [0, 0]);
+
+  await fetch(`${baseUrl}/api/criteria/${created.id}`, { method: "DELETE" });
+});
+
+test("JD text extraction is proxied to the Python worker", async () => {
+  // Text this short is rejected by the worker itself, so nothing goes on to the UAT AI service
+  const res = await fetch(`${baseUrl}/api/jd/extract-text`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "สั้น" }),
+  });
+  // 502 means the worker on :8000 is not running, which is fine for gateway-only runs
+  assert.ok([400, 502].includes(res.status), `status ${res.status}`);
+  assert.equal(typeof (await res.json()).detail, "string");
+});

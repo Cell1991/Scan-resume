@@ -7,6 +7,12 @@ import { escapeRegex } from "../utils/regex.js";
 
 const router = Router();
 
+/** Missing, invalid or negative values mean "not set" (0); TOEIC tops out at 990. */
+function optionalNumber(raw, max = Infinity) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), max) : 0;
+}
+
 function buildCriteriaUpdate(profileId, body, { includeSource = false } = {}) {
   const doc = {
     profileId,
@@ -16,6 +22,8 @@ function buildCriteriaUpdate(profileId, body, { includeSource = false } = {}) {
     mustHaveSkills: Array.isArray(body.mustHaveSkills) ? body.mustHaveSkills : [],
     softSkills: Array.isArray(body.softSkills) ? body.softSkills : [],
     minExperienceYears: Math.max(0, Number(body.minExperienceYears || 0)),
+    maxSalaryBudget: optionalNumber(body.maxSalaryBudget),
+    minToeicScore: optionalNumber(body.minToeicScore, 990),
     isCustom: true,
   };
   if (includeSource) doc.source = "custom";

@@ -1,5 +1,17 @@
 import mongoose from "mongoose";
 
+export const MAX_SCORECARD_ITEMS = 50;
+
+const scorecardItemSchema = new mongoose.Schema(
+  {
+    question: { type: String, default: "", maxlength: 500 },
+    tag: { type: String, default: "", maxlength: 100 },
+    rating: { type: Number, required: true, min: 1, max: 5 },
+    comment: { type: String, default: "", maxlength: 2000 },
+  },
+  { _id: false }
+);
+
 const scanHistorySchema = new mongoose.Schema(
   {
     candidate_name: { type: String, default: "ผู้สมัคร", index: true },
@@ -15,12 +27,17 @@ const scanHistorySchema = new mongoose.Schema(
       index: true,
     },
     notes: { type: String, default: "" },
+    interviewScorecard: { type: [scorecardItemSchema], default: [] },
+    interviewerName: { type: String, default: "", maxlength: 200 },
     report: { type: mongoose.Schema.Types.Mixed, required: true },
   },
   {
     timestamps: { createdAt: "created_at", updatedAt: "updated_at" },
   }
 );
+
+// Duplicate check: newest record per email first
+scanHistorySchema.index({ email: 1, created_at: -1 });
 
 scanHistorySchema.methods.toSummary = function toSummary() {
   return {
@@ -33,6 +50,13 @@ scanHistorySchema.methods.toSummary = function toSummary() {
     atsPassed: this.atsPassed,
     status: this.status,
     notes: this.notes,
+    interviewScorecard: (this.interviewScorecard || []).map((item) => ({
+      question: item.question,
+      tag: item.tag,
+      rating: item.rating,
+      comment: item.comment,
+    })),
+    interviewerName: this.interviewerName || "",
     created_at: this.created_at ? this.created_at.toISOString() : new Date().toISOString(),
   };
 };

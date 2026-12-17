@@ -153,6 +153,17 @@ export async function listScanHistory({ q = "", status = "", limit = 100 } = {})
   return res.json();
 }
 
+/** Latest saved record for each email or name already in history. */
+export async function checkDuplicateCandidates({ emails = [], names = [] }) {
+  const res = await fetch(`${API_BASE_URL}/api/scans/check-duplicates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ emails, names }),
+  });
+  if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถตรวจผู้สมัครซ้ำได้"));
+  return (await res.json()).matches || [];
+}
+
 export async function getScanHistoryDetail(scanId) {
   const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}`);
   if (!res.ok) throw new Error(await extractError(res, "ไม่พบประวัติการสแกนนี้"));
