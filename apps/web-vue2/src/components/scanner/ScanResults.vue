@@ -6,6 +6,7 @@
       <!-- HERO CARD -->
       <div class="iscan-card pa-6 d-flex flex-column justify-space-between" style="gap: 20px">
         <div
+          v-if="!compareMode"
           class="d-flex flex-wrap align-center justify-space-between pb-4"
           style="border-bottom: 1px solid #eef0f3; gap: 12px"
         >
@@ -185,7 +186,7 @@
 
         <!-- Quiet Metadata Strip -->
         <div
-          v-if="report.candidateProfile"
+          v-if="report.candidateProfile && !compareMode"
           class="d-flex flex-column flex-sm-row flex-wrap pt-4"
           style="border-top: 1px solid #eef0f3; gap: 12px 40px"
         >
@@ -337,6 +338,7 @@
       <!-- CANDIDATE INFO + RECOMMENDED JOBS -->
       <div class="d-flex flex-column" style="gap: 16px">
         <CandidateInfoCard
+          v-if="!compareMode"
           :info="cleanInfo"
           :form="report.applicationForm"
           :profile="report.candidateProfile"
@@ -344,7 +346,7 @@
         />
 
         <!-- Recommended Jobs -->
-        <div v-if="aiJobs.length > 0" class="iscan-card pa-5 d-flex flex-column" style="gap: 12px">
+        <div v-if="aiJobs.length > 0 && !compareMode" class="iscan-card pa-5 d-flex flex-column" style="gap: 12px">
           <div class="d-flex flex-wrap align-center justify-space-between" style="gap: 8px">
             <h3 class="mb-0 font-weight-bold" style="font-size: 15px; color: #14161c">
               ตำแหน่งงานอื่นที่เหมาะกับผู้สมัครรายนี้
@@ -444,6 +446,8 @@ export default {
     jobTitle: { type: String, default: "" },
     fileUrl: { type: String, default: null },
     readOnly: { type: Boolean, default: false },
+    // Compare panel: only the evaluation (score, verdict, skills); no candidate details or actions
+    compareMode: { type: Boolean, default: false },
     initialSaveStatus: { type: String, default: "idle" },
     duplicate: { type: Object, default: null },
   },
@@ -511,7 +515,7 @@ export default {
       this.selectedSkill = this.selectedSkill === s ? null : s;
     },
     async loadRecommendations(raw) {
-      if (!raw || raw.trim().length < 30) {
+      if (this.compareMode || !raw || raw.trim().length < 30) {
         this.aiJobs = [];
         return;
       }

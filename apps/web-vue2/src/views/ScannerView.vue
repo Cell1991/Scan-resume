@@ -535,6 +535,18 @@
       @confirm="executeConfirm"
     />
 
+    <RoleCompareDrawer
+      :open="roleCompare.open && !!selectedEntry && !!selectedEntry.report"
+      :report="selectedEntry && selectedEntry.report"
+      :current-title="selectedEntry ? selectedEntry.jobTitle : ''"
+      :profile="roleCompare.profile"
+      :filename="selectedEntry ? selectedEntry.name : ''"
+      :file-url="previewUrl"
+      @close="roleCompare.open = false"
+      @apply="applyComparedRole"
+      @compare-other="onSelectRecommendedJob"
+    />
+
     <CandidateCompareModal
       :open="compareOpen"
       :entries="compareCandidates"
@@ -547,6 +559,7 @@
 <script>
 import { mapGetters, mapState } from "vuex";
 import CandidateCompareModal from "@/components/scanner/CandidateCompareModal.vue";
+import RoleCompareDrawer from "@/components/scanner/RoleCompareDrawer.vue";
 import ScanResults from "@/components/scanner/ScanResults.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import RolePicker from "@/components/ui/RolePicker.vue";
@@ -568,10 +581,11 @@ const PAGE_SIZE = 10;
 
 export default {
   name: "ScannerView",
-  components: { CandidateCompareModal, ScanResults, ConfirmDialog, RolePicker },
+  components: { CandidateCompareModal, RoleCompareDrawer, ScanResults, ConfirmDialog, RolePicker },
   data() {
     return {
       acceptedFileAttr: ACCEPTED_FILE_ATTR,
+      roleCompare: { open: false, profile: null },
       dragging: false,
       compareOpen: false,
       currentPage: 1,
@@ -658,6 +672,10 @@ export default {
     },
   },
   watch: {
+    // The compare panel belongs to one candidate: close it when another is selected
+    "selectedEntry.id"() {
+      this.roleCompare = { open: false, profile: null };
+    },
     totalPages(tp) {
       if (this.currentPage > tp) this.currentPage = tp;
     },
@@ -862,14 +880,22 @@ export default {
         await this.$store.dispatch("setEntryCriteria", { entryId, profile: prof });
       }
     },
+    /** Opens the side panel that compares the candidate against another position (view only). */
     onSelectRecommendedJob(job) {
       if (!this.selectedEntry) return;
       const prof =
         this.profiles.find((p) => p.id === job.job_id) ||
         this.profiles.find((p) => p.jobTitle.trim().toLowerCase() === (job.position || "").trim().toLowerCase());
       if (prof) {
-        this.$store.dispatch("setEntryCriteria", { entryId: this.selectedEntry.id, profile: prof });
+        this.roleCompare = { open: true, profile: prof };
       }
+    },
+    /** "ใช้ตำแหน่งนี้แทน" in the compare panel: switch the entry's position for real. */
+    applyComparedRole(profile) {
+      if (this.selectedEntry && profile) {
+        this.$store.dispatch("setEntryCriteria", { entryId: this.selectedEntry.id, profile });
+      }
+      this.roleCompare = { open: false, profile: null };
     },
   },
 };
