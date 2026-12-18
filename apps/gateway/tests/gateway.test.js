@@ -146,7 +146,7 @@ async function checkDuplicates(body) {
   return { status: res.status, body: await res.json() };
 }
 
-async function saveScan(name, email, jobTitle, status) {
+async function saveScan(name, email, jobTitle, status, score = 50) {
   const res = await fetch(`${baseUrl}/api/scans`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -155,7 +155,7 @@ async function saveScan(name, email, jobTitle, status) {
       job_title: jobTitle,
       status,
       report: {
-        score: 50,
+        score,
         info: [
           { label: "ชื่อผู้สมัคร", value: name },
           { label: "อีเมล", value: email },
@@ -222,6 +222,20 @@ test("history lists distinct job titles and filters by job title", async () => {
   const list = await listRes.json();
   assert.equal(list.length, 2);
   assert.ok(list.every((item) => item.job_title === "Accountant"));
+  await ScanHistory.deleteMany({});
+});
+
+test("history list sorts by score when asked, newest first by default", async () => {
+  await ScanHistory.deleteMany({});
+  await saveScan("ต่ำ", "low@example.com", "Accountant", "new", 40);
+  await saveScan("สูง", "high@example.com", "Accountant", "new", 90);
+  await saveScan("กลาง", "mid@example.com", "Accountant", "new", 65);
+
+  const byScore = await (await fetch(`${baseUrl}/api/scans?sort=score`)).json();
+  assert.deepEqual(byScore.map((it) => it.score), [90, 65, 40]);
+
+  const byDate = await (await fetch(`${baseUrl}/api/scans`)).json();
+  assert.deepEqual(byDate.map((it) => it.score), [65, 90, 40]);
   await ScanHistory.deleteMany({});
 });
 

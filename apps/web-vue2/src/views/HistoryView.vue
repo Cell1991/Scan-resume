@@ -130,8 +130,44 @@
 
       <!-- RIGHT: CANDIDATE LIST -->
       <section class="no-print iscan-card pa-4 d-flex flex-column" style="gap: 12px; min-width: 0">
-        <div v-if="!loading && items.length > 0" style="font-size: 13px; color: #5d6270">
-          ผู้สมัคร {{ items.length }} คน
+        <div class="list-heading">
+          <span class="list-heading-kicker">{{ jobFilter ? "ตำแหน่งงาน" : "ผู้สมัครทั้งหมด" }}</span>
+          <h2 class="list-heading-title text-truncate" :title="jobFilter || 'ทุกตำแหน่ง'">
+            {{ jobFilter || "ทุกตำแหน่ง" }}
+          </h2>
+        </div>
+        <div v-if="!loading && items.length > 0" class="d-flex align-center justify-space-between" style="gap: 12px">
+          <span style="font-size: 13px; color: #5d6270">ผู้สมัคร {{ items.length }} คน · เรียงจากคะแนนสูงสุด</span>
+          <div class="view-toggle" role="group" aria-label="รูปแบบการแสดงรายชื่อ">
+            <button
+              type="button"
+              class="view-toggle-btn"
+              :class="{ 'view-toggle-btn--on': viewMode === 'list' }"
+              :aria-pressed="viewMode === 'list' ? 'true' : 'false'"
+              title="แสดงเป็นรายการ"
+              @click="setViewMode('list')"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
+                <line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" />
+              </svg>
+              รายการ
+            </button>
+            <button
+              type="button"
+              class="view-toggle-btn"
+              :class="{ 'view-toggle-btn--on': viewMode === 'card' }"
+              :aria-pressed="viewMode === 'card' ? 'true' : 'false'"
+              title="แสดงเป็นการ์ด"
+              @click="setViewMode('card')"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+              การ์ด
+            </button>
+          </div>
         </div>
         <div v-if="loading" class="text-center py-8" style="font-size: 13.5px; color: #5d6270">
           กำลังโหลด…
@@ -152,6 +188,80 @@
           >
             ไปหน้าสแกนเรซูเม่
           </router-link>
+        </div>
+
+        <div v-else-if="viewMode === 'list'" class="hist-list" role="list">
+          <div
+            v-for="(item, idx) in items"
+            :key="item.id"
+            role="listitem"
+            tabindex="0"
+            class="hist-line"
+            :class="{ 'hist-row--active': isHighlighted(item.id) }"
+            @click="handleCardClick($event, item.id)"
+            @keydown.enter.prevent="selectSingle(item.id)"
+          >
+            <button
+              v-if="items.length >= 2"
+              type="button"
+              class="rank-badge"
+              :class="{
+                'rank-badge--multi': isMultiChecked(item.id),
+                'rank-badge--active': !isMultiChecked(item.id) && isHighlighted(item.id),
+              }"
+              :aria-label="`เลือก ${item.candidate_name}`"
+              :aria-pressed="isMultiChecked(item.id) ? 'true' : 'false'"
+              title="คลิกเพื่อเลือกหลายรายการ"
+              @click.stop.prevent="handleBadgeClick($event, item.id)"
+            >
+              {{ idx + 1 }}
+            </button>
+            <span v-else aria-hidden="true" />
+            <span class="hist-line-who">
+              <span
+                class="hist-line-name font-weight-bold text-truncate"
+                :style="{ color: isHighlighted(item.id) ? '#16308f' : '#14161c' }"
+                :title="item.candidate_name"
+              >
+                {{ item.candidate_name }}
+              </span>
+              <span v-if="item.created_at" class="hist-line-date text-truncate">{{ formatDate(item.created_at) }}</span>
+            </span>
+            <span v-if="jobFilter" class="hist-line-job hist-skills" :title="highlightTitle(item)">
+              <template v-if="item.highlights && item.highlights.length">
+                <span v-for="skill in item.highlights.slice(0, 2)" :key="skill" class="skill-chip">{{ skill }}</span>
+                <span v-if="item.highlights.length > 2" class="skill-more">+{{ item.highlights.length - 2 }}</span>
+              </template>
+              <span v-else class="skill-none">ไม่พบทักษะที่ตรง</span>
+            </span>
+            <span v-else class="hist-line-job text-truncate" :title="item.job_title || item.filename">
+              {{ item.job_title || item.filename }}
+            </span>
+            <span class="hist-line-status d-flex align-center" style="gap: 6px">
+              <span :style="{ fontWeight: 500, color: statusMeta(item.status).color }">
+                {{ statusMeta(item.status).label }}
+              </span>
+              <span v-if="!item.reviewed" class="unreviewed-dot">ยังไม่ตรวจ</span>
+            </span>
+            <span class="hist-score tabular-nums" :style="scorePillStyle(item.score, isHighlighted(item.id))">
+              {{ item.score }}
+            </span>
+            <button
+              type="button"
+              class="hist-remove-btn"
+              :aria-label="
+                isMultiChecked(item.id) && activeMultiIds.length >= 2
+                  ? `ลบที่เลือก ${activeMultiIds.length} รายการ`
+                  : `ลบ ${item.candidate_name}`
+              "
+              @click.stop="removeItemOrSelected(item.id)"
+            >
+              <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div v-else class="hist-grid">
@@ -213,11 +323,20 @@
                 </button>
               </div>
             </div>
+            <div v-if="jobFilter" class="hist-skills mb-1" :title="highlightTitle(item)">
+              <template v-if="item.highlights && item.highlights.length">
+                <span v-for="skill in item.highlights.slice(0, 4)" :key="skill" class="skill-chip">{{ skill }}</span>
+                <span v-if="item.highlights.length > 4" class="skill-more">+{{ item.highlights.length - 4 }}</span>
+              </template>
+              <span v-else class="skill-none">ไม่พบทักษะที่ตรง</span>
+            </div>
             <div class="d-flex align-center" style="gap: 6px; font-size: 12px">
-              <span class="text-truncate" style="font-weight: 500; color: #2347c8">
-                {{ item.job_title || item.filename }}
-              </span>
-              <span style="color: #5d6270" aria-hidden="true">·</span>
+              <template v-if="!jobFilter">
+                <span class="text-truncate" style="font-weight: 500; color: #2347c8">
+                  {{ item.job_title || item.filename }}
+                </span>
+                <span style="color: #5d6270" aria-hidden="true">·</span>
+              </template>
               <span class="flex-shrink-0" :style="{ fontWeight: 500, color: statusMeta(item.status).color }">
                 {{ statusMeta(item.status).label }}
               </span>
@@ -361,6 +480,9 @@ const STATUS_META = {
   rejected: { label: "ไม่ผ่าน", color: "#b42318" },
 };
 
+// Card grid or one candidate per row; remembered on this browser (a UI preference only)
+const VIEW_KEY = "history-view-mode";
+
 const PIPELINE_OPTIONS = [
   { value: "new", label: "รอตรวจ" },
   { value: "shortlisted", label: "คัดเลือกแล้ว" },
@@ -375,6 +497,7 @@ export default {
     return {
       query: "",
       jobFilter: "",
+      viewMode: localStorage.getItem(VIEW_KEY) === "list" ? "list" : "card",
       reviewSaving: false,
       fileUrl: null,
       fileLoading: false,
@@ -465,6 +588,7 @@ export default {
         this.items = await listScanHistory({
           q: this.query || "",
           jobTitle: this.jobFilter,
+          sort: "score", // highest score first
         });
       } finally {
         this.loading = false;
@@ -473,6 +597,18 @@ export default {
     debouncedLoad() {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.loadList(), 250);
+    },
+    highlightTitle(item) {
+      const skills = item.highlights || [];
+      return skills.length ? `ทักษะที่ตรงตำแหน่ง: ${skills.join(", ")}` : "ไม่พบทักษะที่ตรงตำแหน่ง";
+    },
+    setViewMode(mode) {
+      this.viewMode = mode;
+      try {
+        localStorage.setItem(VIEW_KEY, mode);
+      } catch {
+        // storage unavailable: the choice lasts for this visit only
+      }
     },
     selectJobFilter(val) {
       this.jobFilter = val;
@@ -880,6 +1016,160 @@ export default {
   .history-filters {
     position: sticky;
     top: 16px;
+  }
+}
+.list-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #eef0f3;
+}
+.list-heading-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5d6270;
+}
+.list-heading-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: #14161c;
+}
+.hist-skills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.skill-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e9f5ec;
+  color: #1e6b34;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.skill-more {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #5d6270;
+}
+.skill-none {
+  font-size: 11.5px;
+  color: #8a8f9c;
+}
+.view-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: #f1f3f7;
+}
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #5d6270;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.view-toggle-btn:hover {
+  color: #14161c;
+}
+.view-toggle-btn--on {
+  background: #ffffff;
+  color: #2347c8;
+  box-shadow: 0 1px 2px rgba(20, 22, 28, 0.08);
+}
+.hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px;
+  container-type: inline-size;
+}
+.hist-line {
+  display: grid;
+  /* rank | name + date | skills or job | status | score | remove */
+  grid-template-columns: 20px minmax(150px, 1.3fr) minmax(0, 1.2fr) auto auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8f9fb;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12.5px;
+  transition: background-color 150ms ease;
+}
+.hist-line:hover {
+  background: #f1f3f7;
+}
+.hist-line:focus-visible {
+  outline: 2px solid #2347c8;
+  outline-offset: 1px;
+}
+.hist-line-who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.hist-line-name {
+  font-size: 14px;
+  min-width: 0;
+}
+.hist-line-job {
+  color: #2347c8;
+  font-weight: 500;
+  min-width: 0;
+}
+.hist-line-status {
+  white-space: nowrap;
+}
+.hist-line-date {
+  color: #5d6270;
+  font-size: 11px;
+  min-width: 0;
+}
+.hist-line .skill-chip {
+  flex-shrink: 0;
+  max-width: 120px;
+}
+/* Narrow list: drop status first, then skills/job, so the name always has room */
+@container (max-width: 620px) {
+  .hist-line {
+    grid-template-columns: 20px minmax(120px, 1fr) minmax(0, 1fr) auto auto;
+  }
+  .hist-line-status {
+    display: none !important;
+  }
+}
+@container (max-width: 420px) {
+  .hist-line {
+    grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  }
+  .hist-line-job {
+    display: none !important;
   }
 }
 .hist-grid {

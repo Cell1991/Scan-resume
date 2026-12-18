@@ -41,6 +41,17 @@ const scanHistorySchema = new mongoose.Schema(
 // Duplicate check: newest record per email first
 scanHistorySchema.index({ email: 1, created_at: -1 });
 
+const MAX_HIGHLIGHTS = 8;
+
+/** Skills that earned the score: must-have matches first, then nice-to-have, else plain matches. */
+function scoreHighlights(report) {
+  const decision = report?.hrDecision || {};
+  const list = (v) => (Array.isArray(v) ? v.map((x) => String(x || "").trim()).filter(Boolean) : []);
+  const skills = [...list(decision.must_have_matched), ...list(decision.nice_to_have_matched)];
+  const picked = skills.length ? skills : list(report?.matched);
+  return [...new Set(picked)].slice(0, MAX_HIGHLIGHTS);
+}
+
 scanHistorySchema.methods.toSummary = function toSummary() {
   return {
     id: String(this._id),
@@ -61,6 +72,7 @@ scanHistorySchema.methods.toSummary = function toSummary() {
     interviewerName: this.interviewerName || "",
     reviewed: Boolean(this.reviewed),
     has_file: Boolean(this.has_file),
+    highlights: scoreHighlights(this.report),
     created_at: this.created_at ? this.created_at.toISOString() : new Date().toISOString(),
   };
 };

@@ -184,6 +184,8 @@ router.get("/scans", async (req, res, next) => {
     const jobTitle = String(req.query.job_title || "").trim();
     const statusFilter = String(req.query.status || "").trim();
     const limit = parseLimit(req.query.limit, 100, 500);
+    // sort=score: highest score first (ties: newest first); default newest first
+    const order = req.query.sort === "score" ? { score: -1, created_at: -1 } : { created_at: -1 };
 
     const filter = {};
     if (statusFilter && VALID_STATUSES.has(statusFilter)) {
@@ -204,7 +206,7 @@ router.get("/scans", async (req, res, next) => {
     }
 
     const docs = await ScanHistory.find(filter)
-      .sort({ created_at: -1 })
+      .sort(order)
       .limit(limit);
 
     return res.json(docs.map((d) => d.toSummary()));

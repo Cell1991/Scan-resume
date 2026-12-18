@@ -143,8 +143,9 @@ export async function saveScanHistory(payload) {
   return res.json();
 }
 
-export async function listScanHistory({ q = "", status = "", jobTitle = "", limit = 100 } = {}) {
+export async function listScanHistory({ q = "", status = "", jobTitle = "", sort = "", limit = 100 } = {}) {
   const params = new URLSearchParams();
+  if (sort) params.set("sort", sort);
   if (q.trim()) params.set("q", q.trim());
   if (status) params.set("status", status);
   if (jobTitle) params.set("job_title", jobTitle);
