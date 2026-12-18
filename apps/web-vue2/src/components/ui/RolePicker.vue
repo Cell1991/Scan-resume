@@ -112,6 +112,7 @@
           <!-- LEFT: Categories -->
           <div class="rp-cats">
             <button
+              v-if="!hideAllCategory"
               type="button"
               class="rp-cat-btn"
               :class="{ 'rp-cat-btn--active': activeCategory === '' }"
@@ -143,7 +144,7 @@
             <div v-if="filteredOptions.length === 0" class="rp-empty">
               <div style="font-size: 14px; font-weight: 500; color: #3a3f4b">ไม่พบตำแหน่งงานที่ค้นหา</div>
               <button
-                v-if="activeCategory"
+                v-if="activeCategory && !hideAllCategory"
                 type="button"
                 class="rp-empty-reset"
                 @click="selectCategory('')"
@@ -232,6 +233,10 @@ export default {
     selectedCard: { type: Boolean, default: false },
     placeholder: { type: String, default: "เลือกตำแหน่ง…" },
     customClass: { type: String, default: "" },
+    /** Hide the "ทั้งหมด" category; a category is always selected instead. */
+    hideAllCategory: { type: Boolean, default: false },
+    /** Show the placeholder when value matches no option, instead of the first option. */
+    noFallback: { type: Boolean, default: false },
   },
   data() {
     return {
@@ -247,7 +252,9 @@ export default {
   },
   computed: {
     current() {
-      return this.options.find((o) => o.value === this.value) || this.options[0] || null;
+      const found = this.options.find((o) => o.value === this.value);
+      if (found || this.noFallback) return found || null;
+      return this.options[0] || null;
     },
     categories() {
       const counts = new Map();
@@ -322,6 +329,8 @@ export default {
       this.updatePosition();
       if (this.current && this.current.category) {
         this.activeCategory = this.current.category;
+      } else if (this.hideAllCategory && this.categories.length) {
+        this.activeCategory = this.categories[0].name;
       }
       this.mounted = true;
       this.open = true;

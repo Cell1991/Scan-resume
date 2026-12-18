@@ -40,8 +40,8 @@
     </div>
 
     <!-- Education & Work History (full width below photo) -->
-    <div v-if="form || profile" class="mt-5 pt-4" style="border-top: 1px solid #eef0f3">
-      <section v-if="profile" class="mb-4">
+    <div v-if="form || profile || edits" class="mt-5 pt-4" style="border-top: 1px solid #eef0f3">
+      <section v-if="profile || edits" class="mb-4">
         <h3 class="font-weight-bold mb-3" style="font-size: 15px; color: #14161c">ประวัติการศึกษา</h3>
         <div class="edu-rows">
           <div v-for="(row, idx) in eduRows" :key="idx" class="edu-row">
@@ -74,9 +74,9 @@
       </section>
 
       <section
-        v-if="form"
-        :class="profile ? 'pt-4' : ''"
-        :style="profile ? 'border-top: 1px solid #eef0f3' : ''"
+        v-if="form || edits"
+        :class="profile || edits ? 'pt-4' : ''"
+        :style="profile || edits ? 'border-top: 1px solid #eef0f3' : ''"
       >
         <h3 class="font-weight-bold mb-3" style="font-size: 15px; color: #14161c">ประวัติการทำงาน</h3>
         <p v-if="jobs.length === 0" class="mb-0 text-body-2 font-weight-medium">ไม่พบ</p>
@@ -116,6 +116,8 @@ export default {
     info: { type: Array, default: () => [] },
     form: { type: Object, default: null },
     profile: { type: Object, default: null },
+    /** What the candidate corrected on the /user page; shown instead of the scan when present. */
+    edits: { type: Object, default: null },
   },
   data() {
     return {
@@ -124,12 +126,25 @@ export default {
   },
   computed: {
     mergedRows() {
+      if (this.edits) {
+        return (this.edits.rows || []).map((r) => ({ label: r.label, value: r.value || "ไม่พบ" }));
+      }
       return mergeCandidateRows(this.info, this.form);
     },
     eduRows() {
+      if (this.edits) {
+        return (this.edits.education || []).map((e) => ({
+          level: e.level || "ไม่ระบุ",
+          university: e.university || "ไม่ระบุ",
+          faculty: e.faculty || "ไม่ระบุ",
+          major: e.major || "ไม่ระบุ",
+          gpax: e.gpax || "ไม่ระบุ",
+        }));
+      }
       return educationRows(this.profile);
     },
     jobs() {
+      if (this.edits) return this.edits.work || [];
       return this.form?.work_history || [];
     },
     jobPairs() {

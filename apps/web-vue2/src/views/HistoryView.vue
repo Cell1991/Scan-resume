@@ -5,8 +5,9 @@
     </h1>
 
     <div class="history-layout">
-      <!-- LEFT LIST -->
-      <aside class="no-print iscan-card pa-4 d-flex flex-column" style="gap: 12px">
+      <!-- LEFT: FILTERS ONLY -->
+      <aside class="no-print iscan-card pa-4 d-flex flex-column history-filters" style="gap: 12px">
+        <div style="font-size: 13px; font-weight: 600; color: #3a3f4b">ตัวกรอง</div>
         <div class="search-box">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#5d6270" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="8" />
@@ -29,20 +30,90 @@
             ×
           </button>
         </div>
+        <div class="pos-panel">
+          <div class="d-flex align-center justify-space-between" style="gap: 8px">
+            <span style="font-size: 14px; font-weight: 700; color: #14161c">ตำแหน่งงาน</span>
+            <span class="tabular-nums" style="font-size: 12px; color: #5d6270">{{ jobFilters.length }} ตำแหน่ง</span>
+          </div>
 
-        <div class="d-flex align-center" style="gap: 8px">
-          <CustomSelect
-            v-model="statusFilter"
-            :options="statusFilters"
-            size="sm"
-            aria-label="กรองตามสถานะการคัดเลือก"
-            class="flex-grow-1"
-            @change="selectFilter"
-          />
+          <div class="pos-search">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#5d6270" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input v-model="positionSearch" type="text" placeholder="ค้นหาตำแหน่งหรือสายงาน…" aria-label="ค้นหาตำแหน่งงาน" />
+            <button v-if="positionSearch" type="button" class="clear-search-btn" aria-label="ล้างคำค้นหาตำแหน่ง" @click="positionSearch = ''">
+              ×
+            </button>
+          </div>
+
+          <div class="pos-list">
+            <button
+              type="button"
+              class="pos-item"
+              :class="{ 'pos-item--active': !jobFilter }"
+              :aria-pressed="!jobFilter ? 'true' : 'false'"
+              @click="selectJobFilter('')"
+            >
+              <span class="pos-item-title">ทุกตำแหน่ง</span>
+              <span class="pos-item-meta tabular-nums">ผู้สมัคร {{ totalApplicants }} คน</span>
+            </button>
+
+            <div v-if="groupedPositions.length === 0" class="pos-empty">ไม่พบตำแหน่งที่ตรงกับคำค้นหา</div>
+            <div v-for="group in groupedPositions" :key="group.category" class="d-flex flex-column" style="gap: 4px">
+              <button
+                type="button"
+                class="pos-group"
+                :class="{ 'pos-group--active': group.items.some((it) => it.value === jobFilter), 'pos-group--static': positionSearch.trim() }"
+                :aria-expanded="isGroupOpen(group) ? 'true' : 'false'"
+                @click="toggleGroup(group.category)"
+              >
+                <span class="d-flex align-center" style="gap: 6px; min-width: 0">
+                  <svg
+                    v-if="!positionSearch.trim()"
+                    viewBox="0 0 24 24"
+                    width="13"
+                    height="13"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    class="pos-chevron"
+                    :class="{ 'pos-chevron--open': isGroupOpen(group) }"
+                    aria-hidden="true"
+                  >
+                    <polyline points="9 6 15 12 9 18" />
+                  </svg>
+                  <span class="text-truncate">{{ group.category }}</span>
+                </span>
+                <span class="pos-count tabular-nums">{{ group.items.length }}</span>
+              </button>
+
+              <div v-if="isGroupOpen(group)" class="d-flex flex-column" style="gap: 5px; padding-left: 4px">
+                <button
+                  v-for="opt in group.items"
+                  :key="opt.value"
+                  type="button"
+                  class="pos-item"
+                  :class="{ 'pos-item--active': opt.value === jobFilter }"
+                  :aria-pressed="opt.value === jobFilter ? 'true' : 'false'"
+                  :title="opt.label"
+                  @click="selectJobFilter(opt.value)"
+                >
+                  <span class="pos-item-title">{{ opt.label }}</span>
+                  <span class="pos-item-meta tabular-nums" :class="{ 'pos-item-meta--none': !opt.count }">
+                    {{ opt.count ? `ผู้สมัคร ${opt.count} คน` : "ยังไม่มีผู้สมัคร" }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
           <button
             type="button"
-            class="nx-btn flex-shrink-0"
-            style="height: 34px; padding: 0 10px; font-size: 12.5px"
+            class="nx-btn"
+            style="height: 36px; padding: 0 10px; font-size: 13px; width: 100%"
             :disabled="items.length === 0"
             title="ส่งออกรายชื่อเป็นไฟล์ CSV สำหรับ Excel"
             @click="exportCsv"
@@ -55,20 +126,26 @@
             ส่งออก CSV
           </button>
         </div>
+      </aside>
 
+      <!-- RIGHT: CANDIDATE LIST -->
+      <section class="no-print iscan-card pa-4 d-flex flex-column" style="gap: 12px; min-width: 0">
+        <div v-if="!loading && items.length > 0" style="font-size: 13px; color: #5d6270">
+          ผู้สมัคร {{ items.length }} คน
+        </div>
         <div v-if="loading" class="text-center py-8" style="font-size: 13.5px; color: #5d6270">
           กำลังโหลด…
         </div>
 
         <div v-else-if="items.length === 0" class="d-flex flex-column align-center text-center py-8 px-2" style="gap: 10px">
           <div class="font-weight-bold" style="font-size: 14px; color: #14161c">
-            {{ statusFilter ? "ไม่พบผู้สมัครในสถานะนี้" : "ยังไม่มีรายชื่อที่บันทึกไว้" }}
+            {{ jobFilter ? "ไม่พบผู้สมัครตามตัวกรองนี้" : "ยังไม่มีรายชื่อที่บันทึกไว้" }}
           </div>
-          <p v-if="!statusFilter" class="mb-0" style="font-size: 12.5px; line-height: 1.6; color: #5d6270; max-width: 230px">
+          <p v-if="!jobFilter" class="mb-0" style="font-size: 12.5px; line-height: 1.6; color: #5d6270; max-width: 230px">
             สแกนเรซูเม่แล้วกดคัดเลือกผู้สมัคร เพื่อเก็บประวัติไว้ดูย้อนหลังที่นี่
           </p>
           <router-link
-            v-if="!statusFilter"
+            v-if="!jobFilter"
             to="/"
             class="nx-btn nx-btn-primary text-decoration-none mt-1"
             style="width: 100%; height: 42px; font-size: 14.5px; border-radius: 12px"
@@ -77,7 +154,7 @@
           </router-link>
         </div>
 
-        <div v-else class="d-flex flex-column" style="gap: 8px; max-height: 64vh; overflow-y: auto; padding: 2px">
+        <div v-else class="hist-grid">
           <div
             v-for="(item, idx) in items"
             :key="item.id"
@@ -144,64 +221,104 @@
               <span class="flex-shrink-0" :style="{ fontWeight: 500, color: statusMeta(item.status).color }">
                 {{ statusMeta(item.status).label }}
               </span>
+              <span v-if="!item.reviewed" class="unreviewed-dot flex-shrink-0">ยังไม่ตรวจ</span>
             </div>
             <div v-if="item.created_at" class="text-truncate mt-1" style="font-size: 11px; color: #5d6270">
               {{ formatDate(item.created_at) }}
             </div>
           </div>
         </div>
-      </aside>
+      </section>
+    </div>
 
-      <!-- RIGHT DETAIL -->
-      <section style="min-width: 0">
-        <div
-          v-if="!detail"
-          class="iscan-card d-flex flex-column align-center justify-center text-center pa-12"
-          style="min-height: 320px; font-size: 14px; color: #5d6270"
-        >
-          เลือกรายชื่อผู้สมัครจากด้านซ้ายเพื่อดูรายละเอียด
+    <!-- DETAIL DRAWER -->
+    <transition name="drawer-fade">
+      <div v-if="detail" class="drawer-backdrop" @click="closeDetail" />
+    </transition>
+    <transition name="drawer-slide">
+      <aside
+        v-if="detail"
+        class="detail-drawer"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`รายละเอียด ${detail.candidate_name}`"
+      >
+        <div class="drawer-top">
+          <span style="font-size: 13px; color: #5d6270">รายละเอียดผู้สมัคร</span>
+          <button type="button" class="drawer-close" aria-label="ปิดรายละเอียด" @click="closeDetail">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
-        <div v-else>
-          <div class="no-print iscan-card pa-4 mb-4 d-flex flex-wrap flex-sm-nowrap align-center" style="gap: 10px">
-            <CustomSelect
-              v-model="detail.status"
-              :options="pipelineOptions"
-              aria-label="สถานะการคัดเลือก"
-              style="width: 165px; flex-shrink: 0"
-              @change="saveMeta"
-            />
-            <input
-              v-model="detail.notes"
-              type="text"
-              placeholder="บันทึกหมายเหตุ HR…"
-              class="nx-input"
-              style="width: auto; flex: 1 1 180px; min-width: 0; height: 38px; font-size: 13.5px"
-              @change="saveMeta"
-            />
-            <button
-              type="button"
-              class="nx-btn nx-btn-ghost flex-shrink-0"
-              style="height: 38px; color: #b42318"
-              @click="removeCurrent"
-            >
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polyline points="3 6 5 6 21 6" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6M14 11v6" />
-              </svg>
-              ลบรายการนี้
-            </button>
+        <div class="d-flex flex-column" style="gap: 16px">
+          <!-- History tools: review state, pipeline status, notes, delete -->
+          <div class="no-print iscan-card pa-4 history-tools">
+            <div class="d-flex align-center flex-wrap" style="gap: 10px">
+              <span class="review-badge" :class="detail.reviewed ? 'review-badge--done' : 'review-badge--todo'">
+                {{ detail.reviewed ? "ตรวจแล้ว" : "ยังไม่ตรวจ" }}
+              </span>
+              <button
+                type="button"
+                class="nx-btn"
+                :class="detail.reviewed ? 'nx-btn-ghost' : 'nx-btn-primary'"
+                style="height: 36px; padding: 0 12px; font-size: 13px"
+                :disabled="reviewSaving"
+                @click="toggleReviewed"
+              >
+                {{ detail.reviewed ? "ทำเครื่องหมายว่ายังไม่ตรวจ" : "ทำเครื่องหมายว่าตรวจแล้ว" }}
+              </button>
+              <span style="font-size: 12.5px; color: #5d6270">
+                ส่งเมื่อ {{ formatDate(detail.created_at) }}
+                <template v-if="!detail.has_file"> · ไม่มีไฟล์ต้นฉบับ</template>
+                <template v-else-if="fileLoading"> · กำลังโหลดไฟล์…</template>
+              </span>
+            </div>
+            <div class="d-flex flex-wrap flex-sm-nowrap align-center" style="gap: 10px">
+              <CustomSelect
+                v-model="detail.status"
+                :options="pipelineOptions"
+                aria-label="สถานะการคัดเลือก"
+                style="width: 165px; flex-shrink: 0"
+                @change="saveMeta"
+              />
+              <input
+                v-model="detail.notes"
+                type="text"
+                placeholder="บันทึกหมายเหตุ HR…"
+                class="nx-input"
+                style="width: auto; flex: 1 1 180px; min-width: 0; height: 38px; font-size: 13.5px"
+                @change="saveMeta"
+              />
+              <button
+                type="button"
+                class="nx-btn nx-btn-ghost flex-shrink-0"
+                style="height: 38px; color: #b42318"
+                @click="removeCurrent"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6M14 11v6" />
+                </svg>
+                ลบรายการนี้
+              </button>
+            </div>
           </div>
 
+          <!-- Same evaluation view as the scan page, read-only -->
           <ScanResults
+            :key="detail.id"
             :report="detail.report"
             :filename="detail.filename"
             :job-title="detail.job_title"
+            :file-url="fileUrl"
             read-only
           />
         </div>
-      </section>
-    </div>
+      </aside>
+    </transition>
 
     <ConfirmDialog
       :open="confirmState.open"
@@ -219,10 +336,13 @@
 import ScanResults from "@/components/scanner/ScanResults.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import CustomSelect from "@/components/ui/CustomSelect.vue";
+import { mapState } from "vuex";
 import { downloadCsvFile } from "@/utils/exportTable";
 import {
   deleteScanHistory,
+  fetchScanFile,
   getScanHistoryDetail,
+  listHistoryJobTitles,
   listScanHistory,
   updateScanHistory,
 } from "@/services/api";
@@ -232,7 +352,7 @@ import {
   isEditableTarget,
   isSelectAllShortcut,
 } from "@/utils/multiSelect";
-import { scorePillStyle } from "@/utils/scanner";
+import { JOB_CATEGORY_ORDER, profileOptions, scorePillStyle } from "@/utils/scanner";
 
 const STATUS_META = {
   new: { label: "รอตรวจ", color: "#5d6270" },
@@ -254,7 +374,14 @@ export default {
   data() {
     return {
       query: "",
-      statusFilter: "",
+      jobFilter: "",
+      reviewSaving: false,
+      fileUrl: null,
+      fileLoading: false,
+      jobTitles: [],
+      jobCounts: {},
+      positionSearch: "",
+      openGroups: [],
       items: [],
       loading: false,
       selectedId: null,
@@ -270,11 +397,49 @@ export default {
         confirmText: "ยืนยันลบ",
         onConfirm: null,
       },
-      statusFilters: [{ value: "", label: "ทุกสถานะ" }, ...PIPELINE_OPTIONS],
       pipelineOptions: PIPELINE_OPTIONS,
     };
   },
   computed: {
+    ...mapState(["profiles"]),
+    /** Same positions as the scan and criteria pages, plus titles only found in history. */
+    jobFilters() {
+      const seen = new Set();
+      const opts = [];
+      for (const opt of profileOptions(this.profiles)) {
+        if (seen.has(opt.label)) continue;
+        seen.add(opt.label);
+        opts.push({ ...opt, value: opt.label });
+      }
+      for (const title of [...this.jobTitles, this.jobFilter]) {
+        if (title && !seen.has(title)) {
+          seen.add(title);
+          opts.push({ value: title, label: title, category: "อื่นๆ" });
+        }
+      }
+      return opts.map((o) => ({ ...o, count: this.jobCounts[o.value] || 0 }));
+    },
+    totalApplicants() {
+      return Object.values(this.jobCounts).reduce((sum, n) => sum + n, 0);
+    },
+    /** Positions by category, in the same order as the criteria page; search shows every match. */
+    groupedPositions() {
+      const q = this.positionSearch.trim().toLowerCase();
+      const byCat = new Map();
+      for (const opt of this.jobFilters) {
+        const cat = opt.category || "อื่นๆ";
+        if (q && !opt.label.toLowerCase().includes(q) && !cat.toLowerCase().includes(q)) continue;
+        if (!byCat.has(cat)) byCat.set(cat, []);
+        byCat.get(cat).push(opt);
+      }
+      const rank = (c) => {
+        const i = JOB_CATEGORY_ORDER.indexOf(c);
+        return i === -1 ? JOB_CATEGORY_ORDER.length - 1 : i;
+      };
+      return [...byCat.entries()]
+        .sort((a, b) => rank(a[0]) - rank(b[0]))
+        .map(([category, items]) => ({ category, items }));
+    },
     activeMultiIds() {
       const ids = new Set(this.items.map((it) => it.id));
       return this.multiSelectedIds.filter((id) => ids.has(id));
@@ -282,12 +447,14 @@ export default {
   },
   created() {
     this.loadList();
+    this.loadJobTitles();
   },
   mounted() {
     document.addEventListener("keydown", this.onGlobalKeyDown, true);
   },
   beforeDestroy() {
     clearTimeout(this.timer);
+    this.releaseFile();
     document.removeEventListener("keydown", this.onGlobalKeyDown, true);
   },
   methods: {
@@ -297,7 +464,7 @@ export default {
       try {
         this.items = await listScanHistory({
           q: this.query || "",
-          status: this.statusFilter,
+          jobTitle: this.jobFilter,
         });
       } finally {
         this.loading = false;
@@ -307,9 +474,31 @@ export default {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.loadList(), 250);
     },
-    selectFilter(val) {
-      this.statusFilter = val;
+    selectJobFilter(val) {
+      this.jobFilter = val;
       this.loadList();
+    },
+    async loadJobTitles() {
+      try {
+        const { titles, counts } = await listHistoryJobTitles();
+        this.jobTitles = titles;
+        this.jobCounts = counts;
+      } catch {
+        this.jobTitles = [];
+        this.jobCounts = {};
+      }
+    },
+    isGroupOpen(group) {
+      if (this.positionSearch.trim()) return true;
+      return this.openGroups.includes(group.category) || group.items.some((it) => it.value === this.jobFilter);
+    },
+    toggleGroup(category) {
+      if (this.positionSearch.trim()) return;
+      const group = this.groupedPositions.find((g) => g.category === category);
+      if (group && group.items.some((it) => it.value === this.jobFilter)) return; // keep the active one visible
+      this.openGroups = this.openGroups.includes(category)
+        ? this.openGroups.filter((c) => c !== category)
+        : [...this.openGroups, category];
     },
     isMultiChecked(id) {
       return this.activeMultiIds.includes(id);
@@ -359,6 +548,10 @@ export default {
       this.selectSingle(id);
     },
     onGlobalKeyDown(e) {
+      if (e.key === "Escape" && this.detail && !this.confirmState.open) {
+        this.closeDetail();
+        return;
+      }
       if (this.items.length < 1) return;
       if (e.key === "Escape" && this.activeMultiIds.length > 0) {
         this.multiSelectedIds = [];
@@ -372,9 +565,32 @@ export default {
           this.activeMultiIds.length === this.items.length ? [] : this.items.map((it) => it.id);
       }
     },
+    closeDetail() {
+      this.detail = null;
+      this.selectedId = null;
+      this.releaseFile();
+    },
+    releaseFile() {
+      if (this.fileUrl) URL.revokeObjectURL(this.fileUrl);
+      this.fileUrl = null;
+      this.fileLoading = false;
+    },
     async openDetail(id) {
       this.selectedId = id;
-      this.detail = await getScanHistoryDetail(id);
+      this.releaseFile();
+      const detail = await getScanHistoryDetail(id);
+      if (this.selectedId !== id) return; // another record was opened meanwhile
+      this.detail = detail;
+      if (!detail.has_file) return;
+      this.fileLoading = true;
+      try {
+        const blob = await fetchScanFile(id);
+        if (this.selectedId === id) this.fileUrl = URL.createObjectURL(blob);
+      } catch {
+        // the evaluation still shows; only the "original file" button is missing
+      } finally {
+        if (this.selectedId === id) this.fileLoading = false;
+      }
     },
     exportCsv() {
       const multiSet = new Set(this.activeMultiIds);
@@ -404,6 +620,20 @@ export default {
       ]);
       downloadCsvFile(headers, rows, "iscan-candidates.csv");
     },
+    async toggleReviewed() {
+      if (!this.detail || this.reviewSaving) return;
+      const id = this.detail.id;
+      const reviewed = !this.detail.reviewed;
+      this.reviewSaving = true;
+      try {
+        await updateScanHistory(id, { reviewed });
+        if (this.detail && this.detail.id === id) this.detail.reviewed = reviewed;
+        const row = this.items.find((it) => it.id === id);
+        if (row) row.reviewed = reviewed;
+      } finally {
+        this.reviewSaving = false;
+      }
+    },
     async saveMeta() {
       if (!this.detail) return;
       const targets =
@@ -426,10 +656,9 @@ export default {
       const delSet = new Set(ids);
       this.multiSelectedIds = this.multiSelectedIds.filter((id) => !delSet.has(id));
       if (this.detail && delSet.has(this.detail.id)) {
-        this.detail = null;
-        this.selectedId = null;
+        this.closeDetail();
       }
-      await this.loadList();
+      await Promise.all([this.loadList(), this.loadJobTitles()]);
     },
     executeConfirm() {
       const fn = this.confirmState.onConfirm;
@@ -483,16 +712,236 @@ export default {
 </script>
 
 <style scoped>
+.pos-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid #eef0f3;
+}
+.pos-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+}
+.pos-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: #14161c;
+}
+.pos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 54vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+.pos-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3a3f4b;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.pos-group:hover {
+  background: #f4f5f7;
+}
+.pos-group--active {
+  background: rgba(35, 71, 200, 0.06);
+  color: #16308f;
+}
+.pos-group--static {
+  cursor: default;
+  color: #5d6270;
+}
+.pos-group--static:hover {
+  background: transparent;
+}
+.pos-chevron {
+  flex-shrink: 0;
+  color: #5d6270;
+  transition: transform 150ms ease;
+}
+.pos-chevron--open {
+  transform: rotate(90deg);
+}
+.pos-count {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: #f4f5f7;
+  font-size: 11px;
+  color: #5d6270;
+}
+.pos-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: rgba(244, 245, 247, 0.55);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.pos-item:hover {
+  background: #f4f5f7;
+}
+.pos-item--active {
+  background: #edf2ff;
+  border-color: rgba(35, 71, 200, 0.45);
+  box-shadow: 0 2px 8px rgba(35, 71, 200, 0.08);
+}
+.pos-item-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #14161c;
+}
+.pos-item--active .pos-item-title {
+  color: #16308f;
+}
+.pos-item-meta {
+  font-size: 11px;
+  color: #2347c8;
+}
+.pos-item-meta--none {
+  color: #8a8f9c;
+}
+.pos-empty {
+  padding: 20px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: #5d6270;
+}
+.history-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.review-badge {
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.review-badge--done {
+  background: #e6f4ea;
+  color: #1e6b34;
+}
+.review-badge--todo {
+  background: #fff1e5;
+  color: #9a4a06;
+}
+.unreviewed-dot {
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: #fff1e5;
+  color: #9a4a06;
+  font-size: 11px;
+  font-weight: 600;
+}
 .history-layout {
   display: grid;
   grid-template-columns: 1fr;
   gap: 24px;
   align-items: start;
 }
-@media (min-width: 1100px) {
+@media (min-width: 900px) {
   .history-layout {
-    grid-template-columns: 380px minmax(0, 1fr);
+    grid-template-columns: 340px minmax(0, 1fr);
   }
+  .history-filters {
+    position: sticky;
+    top: 16px;
+  }
+}
+.hist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  padding: 2px;
+}
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(20, 22, 28, 0.35);
+}
+.detail-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1300;
+  width: min(1240px, 96vw);
+  overflow-y: auto;
+  padding: 16px 20px 28px;
+  background: #f4f5f7;
+  box-shadow: -12px 0 32px rgba(20, 22, 28, 0.18);
+}
+.drawer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #3a3f4b;
+  cursor: pointer;
+}
+.drawer-close:hover {
+  background: #e6e8ec;
+}
+.drawer-fade-enter-active,
+.drawer-fade-leave-active {
+  transition: opacity 180ms ease;
+}
+.drawer-fade-enter,
+.drawer-fade-leave-to {
+  opacity: 0;
+}
+.drawer-slide-enter-active,
+.drawer-slide-leave-active {
+  transition: transform 220ms ease;
+}
+.drawer-slide-enter,
+.drawer-slide-leave-to {
+  transform: translateX(100%);
 }
 @media print {
   .history-layout {

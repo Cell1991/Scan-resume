@@ -340,6 +340,7 @@
           :info="cleanInfo"
           :form="report.applicationForm"
           :profile="report.candidateProfile"
+          :edits="report.candidateEdits || null"
         />
 
         <!-- Recommended Jobs -->
@@ -413,7 +414,7 @@
 </template>
 
 <script>
-import { recommendJobsFromText, saveScanHistory } from "@/services/api";
+import { recommendJobsFromText, saveScanHistory, uploadScanFile } from "@/services/api";
 import { normalizeInfoRows } from "@/utils/educationParser";
 import { buildHeroBars, buildSkillTiers, duplicateReasonText, getVerdictMeta } from "@/utils/scanner";
 import CandidateInfoCard from "./CandidateInfoCard.vue";
@@ -538,8 +539,19 @@ export default {
         });
         this.saveState = "shortlisted";
         this.$emit("saved", { saveStatus: "shortlisted", savedId: saved.id });
+        this.attachFile(saved.id);
       } catch {
         this.saveState = "idle";
+      }
+    },
+    /** Best effort: the record is saved even if the file cannot be attached. */
+    async attachFile(scanId) {
+      if (!this.fileUrl) return;
+      try {
+        const blob = await (await fetch(this.fileUrl)).blob();
+        await uploadScanFile(scanId, new File([blob], this.filename || "resume", { type: blob.type }));
+      } catch (err) {
+        console.warn("[iScan] resume file not attached:", err.message);
       }
     },
     printReport() {

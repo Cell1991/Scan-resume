@@ -4,6 +4,7 @@ import test from "node:test";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
 import { JobCriteria } from "../src/models/JobCriteria.js";
+import { ResumeFile } from "../src/models/ResumeFile.js";
 import { ScanHistory } from "../src/models/ScanHistory.js";
 
 const TEST_MONGO_URI =
@@ -27,6 +28,7 @@ test.before(async () => {
 test.after(async () => {
   await ScanHistory.deleteMany({});
   await JobCriteria.deleteMany({});
+  await ResumeFile.deleteMany({});
   await mongoose.disconnect();
   if (server) {
     await new Promise((resolve) => server.close(resolve));
@@ -201,6 +203,84 @@ test("check-duplicates returns the latest saved record per email and name", asyn
 
   const indexes = await ScanHistory.collection.indexes();
   assert.ok(indexes.some((ix) => JSON.stringify(ix.key) === JSON.stringify({ email: 1, created_at: -1 })));
+});
+
+test("history lists distinct job titles and filters by job title", async () => {
+  await ScanHistory.deleteMany({});
+  await saveScan("ก ข", "a@example.com", "Accountant", "new");
+  await saveScan("ค ง", "b@example.com", "Accountant", "new");
+  await saveScan("จ ฉ", "c@example.com", "Auditor", "new");
+  await saveScan("ช ซ", "d@example.com", "", "new");
+
+  const titlesRes = await fetch(`${baseUrl}/api/scans/job-titles`);
+  assert.equal(titlesRes.status, 200);
+  const titlesBody = await titlesRes.json();
+  assert.deepEqual(titlesBody.job_titles, ["Accountant", "Auditor"]);
+  assert.deepEqual(titlesBody.counts, { Accountant: 2, Auditor: 1 });
+
+  const listRes = await fetch(`${baseUrl}/api/scans?job_title=${encodeURIComponent("Accountant")}`);
+  const list = await listRes.json();
+  assert.equal(list.length, 2);
+  assert.ok(list.every((item) => item.job_title === "Accountant"));
+  await ScanHistory.deleteMany({});
+});
+
+async function uploadFile(id, name, bytes) {
+  const form = new FormData();
+  form.append("file", new Blob([bytes]), name);
+  const res = await fetch(`${baseUrl}/api/scans/${id}/file`, { method: "PUT", body: form });
+  return { status: res.status, body: await res.json() };
+}
+
+test("resume file is stored, served back, type-checked and deleted with its record", async () => {
+  await ScanHistory.deleteMany({});
+  await ResumeFile.deleteMany({});
+  const saved = await saveScan("ไฟล์ ทดสอบ", "file@example.com", "Accountant", "new");
+  assert.equal(saved.has_file, false);
+  assert.equal(saved.reviewed, false);
+
+  const pdf = Buffer.from("%PDF-1.4\n% test resume\n%%EOF\n");
+  const up = await uploadFile(saved.id, "เรซูเม่.pdf", pdf);
+  assert.equal(up.status, 200);
+  assert.equal(up.body.has_file, true);
+
+  const fileRes = await fetch(`${baseUrl}/api/scans/${saved.id}/file`);
+  assert.equal(fileRes.status, 200);
+  assert.equal(fileRes.headers.get("content-type"), "application/pdf");
+  assert.equal(fileRes.headers.get("x-content-type-options"), "nosniff");
+  assert.ok(Buffer.from(await fileRes.arrayBuffer()).equals(pdf));
+
+  // Extension and content must agree; HTML renamed to .pdf is refused
+  const fake = await uploadFile(saved.id, "evil.pdf", Buffer.from("<html><script>alert(1)</script></html>"));
+  assert.equal(fake.status, 400);
+  assert.equal((await uploadFile(saved.id, "evil.html", Buffer.from("<html></html>   "))).status, 400);
+  const stillPdf = await fetch(`${baseUrl}/api/scans/${saved.id}/file`);
+  assert.ok(Buffer.from(await stillPdf.arrayBuffer()).equals(pdf), "a refused upload keeps the old file");
+
+  assert.equal((await uploadFile("64b7f0000000000000000000", "a.pdf", pdf)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/scans/64b7f0000000000000000000/file`)).status, 404);
+
+  const del = await fetch(`${baseUrl}/api/scans/${saved.id}`, { method: "DELETE" });
+  assert.equal(del.status, 204);
+  assert.equal(await ResumeFile.countDocuments({}), 0);
+});
+
+test("reviewed flag is set by PATCH and validated", async () => {
+  await ScanHistory.deleteMany({});
+  const saved = await saveScan("ตรวจ แล้ว", "rev@example.com", "Auditor", "new");
+  const patch = (body) =>
+    fetch(`${baseUrl}/api/scans/${saved.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const ok = await patch({ reviewed: true });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).reviewed, true);
+  assert.equal((await patch({ reviewed: "yes" })).status, 400);
+  const detail = await (await fetch(`${baseUrl}/api/scans/${saved.id}`)).json();
+  assert.equal(detail.reviewed, true);
+  await ScanHistory.deleteMany({});
 });
 
 test("interview scorecard is validated, saved and returned", async () => {

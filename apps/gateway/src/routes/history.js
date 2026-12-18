@@ -1,5 +1,7 @@
 import { Router } from "express";
 import mongoose from "mongoose";
+import multer from "multer";
+import { ResumeFile } from "../models/ResumeFile.js";
 import { MAX_SCORECARD_ITEMS, ScanHistory } from "../models/ScanHistory.js";
 import { parseLimit } from "../utils/parseLimit.js";
 import { escapeRegex } from "../utils/regex.js";
@@ -9,6 +11,30 @@ const router = Router();
 const VALID_STATUSES = new Set(["new", "shortlisted", "interview", "rejected"]);
 
 const MAX_DUPLICATE_LOOKUPS = 500;
+
+// Same limit as the Python scanner
+export const MAX_RESUME_FILE_BYTES = 10 * 1024 * 1024;
+const resumeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_RESUME_FILE_BYTES, files: 1 },
+});
+
+const startsWith = (buf, bytes) => bytes.every((b, i) => buf[i] === b);
+/** Served type, decided by extension AND file content; null means not accepted. */
+export function detectResumeType(filename, buf) {
+  const ext = String(filename || "").toLowerCase().split(".").pop();
+  if (!buf || buf.length < 12) return null;
+  if (ext === "pdf" && startsWith(buf, [0x25, 0x50, 0x44, 0x46])) return "application/pdf";
+  if (ext === "png" && startsWith(buf, [0x89, 0x50, 0x4e, 0x47])) return "image/png";
+  if ((ext === "jpg" || ext === "jpeg") && startsWith(buf, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (ext === "webp" && startsWith(buf, [0x52, 0x49, 0x46, 0x46]) && buf.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  if (ext === "docx" && startsWith(buf, [0x50, 0x4b, 0x03, 0x04])) {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
+  return null;
+}
 const NOT_FOUND_VALUES = new Set(["", "-", "ไม่พบ", "ไม่พบในส่วนหัว", "ไม่ระบุชื่อ", "ผู้สมัคร"]);
 
 function findInfoValue(report, labels) {
@@ -187,6 +213,22 @@ router.get("/scans", async (req, res, next) => {
   }
 });
 
+/** Job titles in history with how many records each has. Must stay above /scans/:id. */
+router.get("/scans/job-titles", async (req, res, next) => {
+  try {
+    const rows = await ScanHistory.aggregate([{ $group: { _id: "$job_title", count: { $sum: 1 } } }]);
+    const counts = {};
+    for (const row of rows) {
+      const title = String(row._id || "").trim();
+      if (title) counts[title] = (counts[title] || 0) + row.count;
+    }
+    const titles = Object.keys(counts).sort((a, b) => a.localeCompare(b, "th"));
+    return res.json({ job_titles: titles, counts });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get("/scans/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -227,6 +269,12 @@ router.patch("/scans/:id", async (req, res, next) => {
     if (req.body?.interviewerName !== undefined) {
       update.interviewerName = String(req.body.interviewerName ?? "").trim().slice(0, 200);
     }
+    if (req.body?.reviewed !== undefined) {
+      if (typeof req.body.reviewed !== "boolean") {
+        return res.status(400).json({ detail: "reviewed ต้องเป็น true หรือ false" });
+      }
+      update.reviewed = req.body.reviewed;
+    }
 
     const updated = await ScanHistory.findByIdAndUpdate(id, update, { new: true });
     if (!updated) {
@@ -248,7 +296,62 @@ router.delete("/scans/:id", async (req, res, next) => {
     if (!deleted) {
       return res.status(404).json({ detail: "ไม่พบประวัติการสแกนนี้" });
     }
+    await ResumeFile.deleteOne({ scan: id });
     return res.status(204).send();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/** Attach (or replace) the original resume of a saved scan. */
+router.put("/scans/:id/file", resumeUpload.single("file"), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ detail: "ไม่พบประวัติการสแกนนี้" });
+    }
+    if (!req.file) return res.status(400).json({ detail: "กรุณาแนบไฟล์เรซูเม่ (file)" });
+    const mime = detectResumeType(req.file.originalname, req.file.buffer);
+    if (!mime) {
+      return res.status(400).json({ detail: "รองรับเฉพาะไฟล์ PDF, DOCX, PNG, JPG และ WEBP" });
+    }
+    const scan = await ScanHistory.findById(id);
+    if (!scan) return res.status(404).json({ detail: "ไม่พบประวัติการสแกนนี้" });
+
+    await ResumeFile.findOneAndUpdate(
+      { scan: scan._id },
+      {
+        scan: scan._id,
+        filename: String(req.file.originalname || "").slice(0, 255),
+        mime,
+        size: req.file.size,
+        data: req.file.buffer,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    scan.has_file = true;
+    await scan.save();
+    return res.json(scan.toSummary());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get("/scans/:id/file", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ detail: "ไม่พบไฟล์เรซูเม่" });
+    }
+    const file = await ResumeFile.findOne({ scan: id });
+    if (!file) return res.status(404).json({ detail: "ไม่พบไฟล์เรซูเม่" });
+    res.set({
+      "Content-Type": file.mime,
+      "Content-Length": String(file.data.length),
+      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(file.filename || "resume")}`,
+      "Cache-Control": "private, no-store",
+    });
+    return res.send(file.data);
   } catch (err) {
     return next(err);
   }

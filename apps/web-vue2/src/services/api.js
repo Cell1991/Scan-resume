@@ -143,14 +143,23 @@ export async function saveScanHistory(payload) {
   return res.json();
 }
 
-export async function listScanHistory({ q = "", status = "", limit = 100 } = {}) {
+export async function listScanHistory({ q = "", status = "", jobTitle = "", limit = 100 } = {}) {
   const params = new URLSearchParams();
   if (q.trim()) params.set("q", q.trim());
   if (status) params.set("status", status);
+  if (jobTitle) params.set("job_title", jobTitle);
   params.set("limit", String(limit));
   const res = await fetch(`${API_BASE_URL}/api/scans?${params.toString()}`);
   if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถโหลดประวัติได้"));
   return res.json();
+}
+
+/** Job titles that have at least one saved resume, with record counts per title. */
+export async function listHistoryJobTitles() {
+  const res = await fetch(`${API_BASE_URL}/api/scans/job-titles`);
+  if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถโหลดรายชื่อตำแหน่งได้"));
+  const body = await res.json();
+  return { titles: body.job_titles || [], counts: body.counts || {} };
 }
 
 /** Latest saved record for each email or name already in history. */
@@ -178,6 +187,27 @@ export async function updateScanHistory(scanId, payload) {
   });
   if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถอัปเดตสถานะได้"));
   return res.json();
+}
+
+export const MAX_RESUME_FILE_BYTES = 10 * 1024 * 1024;
+
+/** Keep the original resume with a saved record (PDF, DOCX or image, at most 10 MB). */
+export async function uploadScanFile(scanId, file) {
+  if (file.size > MAX_RESUME_FILE_BYTES) throw new Error("ไฟล์ใหญ่เกิน 10MB จึงแนบไม่ได้");
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/file`, {
+    method: "PUT",
+    body: form,
+  });
+  if (!res.ok) throw new Error(await extractError(res, "แนบไฟล์เรซูเม่ไม่สำเร็จ"));
+  return res.json();
+}
+
+export async function fetchScanFile(scanId) {
+  const res = await fetch(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/file`);
+  if (!res.ok) throw new Error(await extractError(res, "โหลดไฟล์เรซูเม่ไม่สำเร็จ"));
+  return res.blob();
 }
 
 export async function deleteScanHistory(scanId) {

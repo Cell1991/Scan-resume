@@ -29,6 +29,8 @@ const scanHistorySchema = new mongoose.Schema(
     notes: { type: String, default: "" },
     interviewScorecard: { type: [scorecardItemSchema], default: [] },
     interviewerName: { type: String, default: "", maxlength: 200 },
+    reviewed: { type: Boolean, default: false, index: true },
+    has_file: { type: Boolean, default: false },
     report: { type: mongoose.Schema.Types.Mixed, required: true },
   },
   {
@@ -57,6 +59,8 @@ scanHistorySchema.methods.toSummary = function toSummary() {
       comment: item.comment,
     })),
     interviewerName: this.interviewerName || "",
+    reviewed: Boolean(this.reviewed),
+    has_file: Boolean(this.has_file),
     created_at: this.created_at ? this.created_at.toISOString() : new Date().toISOString(),
   };
 };

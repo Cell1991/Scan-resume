@@ -4,7 +4,7 @@
       class="mx-auto d-flex flex-wrap align-center justify-space-between px-6 px-sm-8"
       style="max-width: 1640px; padding-top: 14px; padding-bottom: 14px; gap: 16px"
     >
-      <router-link to="/" class="d-flex align-center text-decoration-none" style="gap: 12px">
+      <router-link :to="homePath" class="d-flex align-center text-decoration-none" style="gap: 12px">
         <BrandLogo :size="38" variant="screen" />
         <span class="font-weight-bold" style="font-size: 22px; letter-spacing: -0.02em; line-height: 1">
           <span style="color: #38A822">i</span><span style="color: #5A6068">Scan</span>
@@ -33,14 +33,22 @@ import BrandLogo from "@/components/ui/BrandLogo.vue";
 export default {
   name: "AppNavbar",
   components: { BrandLogo },
-  data() {
-    return {
-      navItems: [
+  computed: {
+    /** Candidate pages (route meta userNav) only get the scan page. */
+    isUserNav() {
+      return Boolean(this.$route.meta.userNav);
+    },
+    homePath() {
+      return this.isUserNav ? "/user" : "/";
+    },
+    navItems() {
+      if (this.isUserNav) return [{ to: "/user", label: "สแกนเรซูเม่" }];
+      return [
         { to: "/", label: "สแกนเรซูเม่" },
         { to: "/history", label: "ประวัติ" },
         { to: "/criteria", label: "ตั้งค่าเกณฑ์" },
-      ],
-    };
+      ];
+    },
   },
 };
 </script>
