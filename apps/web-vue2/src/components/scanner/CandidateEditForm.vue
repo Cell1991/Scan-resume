@@ -18,7 +18,24 @@
       <div class="info-grid flex-grow-1" style="width: 100%">
         <label v-for="(row, i) in value.rows" :key="row.label" class="field">
           <span class="field-label">{{ row.label }}</span>
+          <BirthDatePicker
+            v-if="row.label === DOB_LABEL"
+            v-model="value.rows[i].value"
+            :min="minDob"
+            :max="maxDob"
+            @change="syncAge"
+          />
+          <CustomSelect
+            v-else-if="SELECT_FIELDS[row.label]"
+            v-model="value.rows[i].value"
+            :options="selectOptions(row.label, row.value)"
+            :disabled="row.label === MILITARY_LABEL && isFemale"
+            :placeholder="`เลือก${row.label}`"
+            :aria-label="row.label"
+            size="sm"
+          />
           <input
+            v-else
             v-model="value.rows[i].value"
             class="field-input"
             :placeholder="`ไม่พบ ${row.label}`" type="text" :title="value.rows[i].value" />
@@ -95,7 +112,56 @@
 </template>
 
 <script>
+import BirthDatePicker from "@/components/ui/BirthDatePicker.vue";
+import CustomSelect from "@/components/ui/CustomSelect.vue";
 import { educationRows, mergeCandidateRows } from "@/utils/educationParser";
+
+export const DOB_LABEL = "วันเกิด";
+export const GENDER_LABEL = "เพศ";
+export const MILITARY_LABEL = "การเกณฑ์ทหาร";
+/**
+ * Fields picked from a list. The leading values are what the scanner itself produces
+ * (application_form._normalize_gender / _normalize_military). Not "ไม่ระบุ": it counts as missing.
+ */
+export const SELECT_FIELDS = {
+  [GENDER_LABEL]: ["ชาย", "หญิง", "ไม่ประสงค์ระบุ"],
+  [MILITARY_LABEL]: [
+    "ผ่านการเกณฑ์ทหารแล้ว",
+    "ได้รับการยกเว้น (เรียน ร.ด.)",
+    "ได้รับการยกเว้น",
+    "ได้รับการผ่อนผัน",
+    "อยู่ระหว่างรับราชการทหาร",
+    "ยังไม่ได้เกณฑ์ทหาร",
+    "ไม่ต้องเกณฑ์ทหาร (เพศหญิง)",
+  ],
+};
+export const FEMALE_MILITARY = "ไม่ต้องเกณฑ์ทหาร (เพศหญิง)";
+
+/**
+ * Military status must agree with gender: women get FEMALE_MILITARY only,
+ * men can never have it. Mutates the rows and returns them.
+ */
+export function enforceMilitaryByGender(rows) {
+  const gender = rows.find((r) => r.label === GENDER_LABEL)?.value;
+  const military = rows.find((r) => r.label === MILITARY_LABEL);
+  if (!military) return rows;
+  if (gender === "หญิง") military.value = FEMALE_MILITARY;
+  else if (gender === "ชาย" && military.value === FEMALE_MILITARY) military.value = "";
+  return rows;
+}
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const toIso = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Whole years from an ISO birth date to today, or null. */
+export function ageFromIso(iso) {
+  if (!ISO_DATE_RE.test(iso || "")) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const now = new Date();
+  let age = now.getFullYear() - y;
+  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
+  return age >= 0 && age < 120 ? age : null;
+}
 
 const MISSING = new Set(["", "-", "ไม่พบ", "ไม่ระบุ", "ไม่ระบุตำแหน่ง", "ไม่ระบุชื่อ"]);
 const clean = (v) => {
@@ -106,8 +172,27 @@ const clean = (v) => {
 /** Editable copy of what the scan read; parents keep it with v-model. */
 export function buildEditableCandidate({ info, form, profile }) {
   const hasEdu = Boolean(profile && ((profile.education_entries || []).length || profile.university || profile.faculty || profile.education));
+  const rows = mergeCandidateRows(info, form).map((r) => ({ label: r.label, value: clean(r.value) }));
+  // The date field needs an ISO date; a year-only birth date cannot be shown, so it starts empty
+  const dobIso = ISO_DATE_RE.test(form?.date_of_birth || "") ? form.date_of_birth : "";
+  const dobRow = rows.find((r) => r.label === DOB_LABEL);
+  if (dobRow) {
+    dobRow.value = dobIso;
+  } else {
+    const ageIdx = rows.findIndex((r) => r.label === "อายุ");
+    rows.splice(ageIdx === -1 ? 1 : ageIdx + 1, 0, { label: DOB_LABEL, value: dobIso });
+  }
+  if (!rows.some((r) => r.label === GENDER_LABEL)) {
+    const after = rows.findIndex((r) => r.label === DOB_LABEL);
+    rows.splice(after + 1, 0, { label: GENDER_LABEL, value: "" });
+  }
+  if (!rows.some((r) => r.label === MILITARY_LABEL)) {
+    const after = ["สถานภาพ", "สัญชาติ", "เพศ", DOB_LABEL].map((l) => rows.findIndex((r) => r.label === l)).find((i) => i !== -1);
+    rows.splice(after === undefined ? rows.length : after + 1, 0, { label: MILITARY_LABEL, value: "" });
+  }
+  enforceMilitaryByGender(rows);
   return {
-    rows: mergeCandidateRows(info, form).map((r) => ({ label: r.label, value: clean(r.value) })),
+    rows,
     education: hasEdu
       ? educationRows(profile).map((e) => ({
           level: clean(e.level),
@@ -128,11 +213,52 @@ export function buildEditableCandidate({ info, form, profile }) {
 
 export default {
   name: "CandidateEditForm",
+  components: { BirthDatePicker, CustomSelect },
   props: {
     value: { type: Object, required: true },
     form: { type: Object, default: null },
   },
+  data() {
+    const today = new Date();
+    return {
+      DOB_LABEL,
+      SELECT_FIELDS,
+      MILITARY_LABEL,
+      minDob: "1940-01-01",
+      maxDob: toIso(new Date(today.getFullYear() - 15, today.getMonth(), today.getDate())),
+    };
+  },
+  computed: {
+    genderValue() {
+      return this.value.rows.find((r) => r.label === GENDER_LABEL)?.value || "";
+    },
+    isFemale() {
+      return this.genderValue === "หญิง";
+    },
+  },
+  watch: {
+    genderValue() {
+      enforceMilitaryByGender(this.value.rows);
+    },
+  },
   methods: {
+    /** The field's list; a value read from the resume that is not in it stays selectable. */
+    selectOptions(label, current) {
+      let values = SELECT_FIELDS[label] || [];
+      if (label === MILITARY_LABEL) {
+        if (this.isFemale) values = [FEMALE_MILITARY];
+        else if (this.genderValue === "ชาย") values = values.filter((v) => v !== FEMALE_MILITARY);
+      }
+      const opts = values.map((v) => ({ value: v, label: v }));
+      if (current && !values.includes(current)) opts.unshift({ value: current, label: current });
+      return opts;
+    },
+    /** Picking a birth date fills in the age. */
+    syncAge(iso) {
+      const age = ageFromIso(iso);
+      const ageRow = this.value.rows.find((r) => r.label === "อายุ");
+      if (ageRow && age !== null) ageRow.value = `${age} ปี`;
+    },
     addEducation() {
       this.value.education.push({ level: "", university: "", faculty: "", major: "", gpax: "" });
     },
@@ -203,6 +329,15 @@ export default {
   font-weight: 500;
   color: #14161c;
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+/* Match the dropdown to the text fields around it */
+.field ::v-deep .cs-trigger {
+  height: 36px;
+  border-color: #dfe2e8;
+  font-size: 14px;
+}
+.field ::v-deep .cs-option {
+  font-size: 13.5px;
 }
 .field-input::placeholder {
   color: #a3a8b3;

@@ -147,7 +147,7 @@ export function periodText(start, end) {
   return `${start || "?"} – ${end || "?"}`;
 }
 
-function formatDob(iso) {
+export function formatDob(iso) {
   if (!iso) return null;
   const [y, m, d] = iso.split("-");
   const be = Number(y) + 543;

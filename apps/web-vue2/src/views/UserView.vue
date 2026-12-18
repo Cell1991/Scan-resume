@@ -114,9 +114,9 @@
 <script>
 import { mapState } from "vuex";
 import RolePicker from "@/components/ui/RolePicker.vue";
-import CandidateEditForm, { buildEditableCandidate } from "@/components/scanner/CandidateEditForm.vue";
+import CandidateEditForm, { DOB_LABEL, buildEditableCandidate } from "@/components/scanner/CandidateEditForm.vue";
 import { reevaluateScanReport, saveScanHistory, scanResume, uploadScanFile } from "@/services/api";
-import { normalizeInfoRows } from "@/utils/educationParser";
+import { formatDob, normalizeInfoRows } from "@/utils/educationParser";
 import { ACCEPTED_EXTENSIONS, ACCEPTED_FILE_ATTR, profileOptions } from "@/utils/scanner";
 
 // Report labels that the page shows under a friendlier name (same map as normalizeInfoRows)
@@ -125,6 +125,10 @@ const SHOWN_AS = { ชื่อผู้สมัคร: "ชื่อ-นาม
 /** Report to save: the candidate's corrections attached, and name/email/phone updated for HR history. */
 function withCandidateEdits(report, candidate) {
   const edits = JSON.parse(JSON.stringify(candidate));
+  // HR sees the birth date in the same format as scanned ones: "15/03/1995 (พ.ศ. 2538)"
+  for (const row of edits.rows) {
+    if (row.label === DOB_LABEL) row.value = formatDob(row.value) || "";
+  }
   const edited = new Map(edits.rows.map((r) => [r.label, r.value.trim()]));
   const info = (report.info || []).map((row) => {
     const shown = SHOWN_AS[row.label] || row.label;
