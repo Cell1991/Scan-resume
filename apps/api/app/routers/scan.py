@@ -34,15 +34,10 @@ from app.services.scoring.ats_scorer import (
     match_explicit_criteria,
     score_to_grade,
 )
-from app.services.jobs.company_catalog import get_catalog_stats, upsert_uat_jobs_snapshot
+from app.services.jobs.company_catalog import get_catalog_stats
 from app.services.reading.file_validator import FileValidationError, validate_upload_bytes
 from app.services.scoring.hr_analyzer import build_hr_decision, extract_candidate_profile
 from app.services.jobs.job_recommender import recommend_jobs_exact_criteria
-from app.services.jobs.job_score_client import (
-    JobScoreSecurityError,
-    JobScoreUpstreamError,
-    fetch_all_uat_jobs_readonly,
-)
 from app.services.scoring.llm_client import generate_deterministic_critique
 from app.services.reading.pdf_parser import parse_resume_bytes
 from app.services.reading.photo_extractor import extract_candidate_photo
@@ -688,23 +683,8 @@ async def batch_scan_resumes(
 
 @router.post("/ai/recommend-jobs", response_model=RecommendJobsResponse)
 async def recommend_matching_jobs(payload: RecommendJobsRequest) -> RecommendJobsResponse:
-    """Fast pure-local job recommender (< 20ms) across all synced company jobs."""
+    """Fast pure-local job recommender (< 20ms) across all company jobs in MongoDB."""
     stats = get_catalog_stats()
-    if stats["count"] == 0:
-        try:
-            uat_jobs = await fetch_all_uat_jobs_readonly()
-            if uat_jobs:
-                upsert_uat_jobs_snapshot(uat_jobs)
-                stats = get_catalog_stats()
-        except (JobScoreSecurityError, JobScoreUpstreamError):
-            return RecommendJobsResponse(
-                available=False,
-                source="local_fast",
-                uat_pending=False,
-                total_catalog_jobs=0,
-                items=[],
-            )
-
     if stats["count"] == 0:
         return RecommendJobsResponse(
             available=False,

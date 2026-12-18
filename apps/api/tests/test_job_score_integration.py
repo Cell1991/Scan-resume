@@ -134,14 +134,9 @@ def test_catalog_mirror_dedup_preserves_custom_edits_and_matches_accurately(
         assert not java_rec["matched_preview"].startswith("Java")
 
 
-def test_criteria_api_crud_and_sync_isolated(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    db_file = tmp_path / "criteria_api.db"
-    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
-
-    async def fake_uat_snapshot() -> list[dict]:
-        return [
+def test_criteria_api_crud_isolated() -> None:
+    upsert_uat_jobs_snapshot(
+        [
             {
                 "job_id": "501",
                 "position": "Data Analyst",
@@ -155,13 +150,7 @@ def test_criteria_api_crud_and_sync_isolated(
                 "full_score": 10.0,
             },
         ]
-
-    monkeypatch.setattr("app.routers.criteria.fetch_all_uat_jobs_readonly", fake_uat_snapshot)
-
-    # Sync from read-only UAT
-    sync_resp = client.post("/api/criteria/sync")
-    assert sync_resp.status_code == 200
-    assert sync_resp.json()["total_catalog_jobs"] == 2
+    )
 
     # List criteria
     list_resp = client.get("/api/criteria")
@@ -263,11 +252,8 @@ def test_jd_extract_text_uses_uat_weights_and_falls_back_cleanly(
 
 
 def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    db_file = tmp_path / "rec_test.db"
-    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
-
     upsert_uat_jobs_snapshot(
         [
             {
@@ -283,7 +269,6 @@ def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
                 "full_score": 10.0,
             },
         ],
-        db_path=db_file,
     )
 
     resp = client.post(
@@ -302,14 +287,13 @@ def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
     assert body["items"][0]["position"] == "System Engineer"
     assert body["items"][0]["must_summary"].startswith("ตรงทักษะหลัก")
 
-    # Empty DB + broken UAT -> graceful available=False
-    empty_db = tmp_path / "empty_rec.db"
-    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: empty_db)
+    # Empty DB -> graceful available=False
+    from app.core.database import get_db
+    from app.services.jobs import company_catalog
 
-    async def broken_fetch() -> list[dict]:
-        raise JobScoreUpstreamError("timeout")
+    get_db()["job_criteria"].delete_many({})
+    company_catalog._invalidate_cache()
 
-    monkeypatch.setattr("app.routers.scan.fetch_all_uat_jobs_readonly", broken_fetch)
     resp2 = client.post(
         "/api/ai/recommend-jobs",
         json={"resume_text": "Network Engineer with TCP/IP DNS DHCP", "limit": 4},
@@ -319,9 +303,7 @@ def test_recommend_jobs_uses_fast_local_catalog_and_fails_gracefully(
     assert resp2.json()["items"] == []
 
 
-def test_junk_filter_category_classification_and_uat_score_cache(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_junk_filter_category_classification_and_uat_score_cache() -> None:
     assert is_junk_job_record("999", "testหมอนวด") is True
     assert is_junk_job_record("998", "ด") is True
     assert is_junk_job_record("997", "หกหกก") is True
@@ -333,18 +315,14 @@ def test_junk_filter_category_classification_and_uat_score_cache(
     assert classify_job_category("เภสัชกร ประจำคลินิก IVF") == "การแพทย์และสุขภาพ"
     assert classify_job_category("Digital Marketing Manager") == "การตลาดและคอนเทนต์"
 
-    db_file = tmp_path / "cache_test.db"
-    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
-
     upsert_uat_jobs_snapshot(
         [
             {"job_id": "10", "position": "Frontend Developer", "categories": []},
             {"job_id": "20", "position": "Full-Stack Developer", "categories": []},
             {"job_id": "99", "position": "testหมอนวด", "categories": []},
         ],
-        db_path=db_file,
     )
-    profs = list_company_profiles(db_path=db_file)
+    profs = list_company_profiles()
     assert len(profs) == 2
     assert all(p["category"] == "ไอทีและพัฒนาซอฟต์แวร์" for p in profs)
 
@@ -358,13 +336,12 @@ def test_junk_filter_category_classification_and_uat_score_cache(
             {"job_id": "20", "position": "Full-Stack Developer", "final_score": 88.5},
         ],
         total_catalog_jobs=2,
-        db_path=db_file,
     )
     assert len(saved) == 2
     assert all("test" not in item["position"].lower() for item in saved)
 
     cached = get_cached_uat_recommendations(
-        r_hash, limit=4, exclude_title="Frontend Developer", db_path=db_file
+        r_hash, limit=4, exclude_title="Frontend Developer"
     )
     assert cached is not None
     items, total = cached
@@ -384,11 +361,7 @@ def test_junk_filter_category_classification_and_uat_score_cache(
     assert body["items"][0]["position"] == "Full-Stack Developer"
 
 
-def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_inflation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    db_file = tmp_path / "parity_test.db"
-    monkeypatch.setattr("app.services.jobs.company_catalog._catalog_db_path", lambda: db_file)
+def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_inflation() -> None:
 
     upsert_uat_jobs_snapshot(
         [
@@ -405,7 +378,6 @@ def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_in
                 "full_score": 10.0,
             },
         ],
-        db_path=db_file,
     )
 
     resume_text = (
@@ -415,7 +387,7 @@ def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_in
         "Skills: HTML/CSS, React, Tailwind CSS, Git\n"
     )
 
-    profs = {p["jobTitle"]: p for p in list_company_profiles(db_path=db_file)}
+    profs = {p["jobTitle"]: p for p in list_company_profiles()}
     go_prof = profs["Golang Developer"]
     fe_prof = profs["Frontend Developer"]
 
@@ -489,7 +461,6 @@ def test_document_structure_zero_weight_and_unified_criteria_prevents_uat_100_in
             },
         ],
         total_catalog_jobs=2,
-        db_path=db_file,
     )
 
     rec_resp = client.post(

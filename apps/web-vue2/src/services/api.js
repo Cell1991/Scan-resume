@@ -45,12 +45,6 @@ export async function fetchCompanyCriteria(q = "", limit = 1000) {
   return res.json();
 }
 
-export async function syncCompanyCriteria() {
-  const res = await fetch(`${API_BASE_URL}/api/criteria/sync`, { method: "POST" });
-  if (!res.ok) throw new Error(await extractError(res, "ไม่สามารถซิงก์ตำแหน่งงานได้"));
-  return res.json();
-}
-
 export async function createCompanyCriteria(payload) {
   const res = await fetch(`${API_BASE_URL}/api/criteria`, {
     method: "POST",

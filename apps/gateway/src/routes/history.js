@@ -2,7 +2,7 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import multer from "multer";
 import { ResumeFile } from "../models/ResumeFile.js";
-import { MAX_SCORECARD_ITEMS, ScanHistory } from "../models/ScanHistory.js";
+import { ScanHistory } from "../models/ScanHistory.js";
 import { parseLimit } from "../utils/parseLimit.js";
 import { escapeRegex } from "../utils/regex.js";
 
@@ -54,28 +54,6 @@ function extractIdentityFromReport(report = {}, fallbackFilename = "") {
   const rawEmail = findVal(["อีเมล"]);
   const email = rawEmail && rawEmail !== "ไม่พบ" ? rawEmail : "";
   return { candidateName, email };
-}
-
-/** Returns the cleaned scorecard, or an error message for a 400. */
-function parseScorecard(raw) {
-  if (!Array.isArray(raw)) return { error: "interviewScorecard ต้องเป็นรายการ (array)" };
-  if (raw.length > MAX_SCORECARD_ITEMS) {
-    return { error: `บันทึกคะแนนสัมภาษณ์ได้ไม่เกิน ${MAX_SCORECARD_ITEMS} ข้อ` };
-  }
-  const items = [];
-  for (const item of raw) {
-    const rating = Number(item?.rating);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      return { error: "คะแนนสัมภาษณ์ (rating) ต้องเป็นจำนวนเต็ม 1 ถึง 5" };
-    }
-    items.push({
-      question: String(item.question ?? "").trim().slice(0, 500),
-      tag: String(item.tag ?? "").trim().slice(0, 100),
-      rating,
-      comment: String(item.comment ?? "").trim().slice(0, 2000),
-    });
-  }
-  return { items };
 }
 
 router.post("/scans", async (req, res, next) => {
@@ -262,14 +240,6 @@ router.patch("/scans/:id", async (req, res, next) => {
     }
     if (req.body?.notes !== undefined) {
       update.notes = String(req.body.notes);
-    }
-    if (req.body?.interviewScorecard !== undefined) {
-      const { items, error } = parseScorecard(req.body.interviewScorecard);
-      if (error) return res.status(400).json({ detail: error });
-      update.interviewScorecard = items;
-    }
-    if (req.body?.interviewerName !== undefined) {
-      update.interviewerName = String(req.body.interviewerName ?? "").trim().slice(0, 200);
     }
     if (req.body?.reviewed !== undefined) {
       if (typeof req.body.reviewed !== "boolean") {

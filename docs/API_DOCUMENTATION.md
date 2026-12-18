@@ -8,10 +8,10 @@
 
 ![iScan Resume Scanner System Architecture](./images/iscan-architecture.jpg)
 
-ระบบแบ่งการทำงานออกเป็น 3 ชั้นหลัก:
+ระบบแบ่งการทำงานออกเป็น 3 ชั้นหลัก (ใช้ **MongoDB** เป็น Single Source of Truth ร่วมกันทั้ง Gateway และ Python Worker):
 1. **Web UI (`apps/web-vue2` พอร์ต `3000`)** — หน้าเว็บสำหรับ HR จัดการการสแกน, ดูประวัติ, และตั้งค่าเกณฑ์ โดยเรียก API ทั้งหมดผ่าน Gateway (`http://127.0.0.1:4000`)
 2. **API Gateway (`apps/gateway` พอร์ต `4000`)** — จัดการข้อมูล **ประวัติการสแกน (`scans`)** และ **เกณฑ์ตำแหน่งงาน (`job_criteria`)** บน **MongoDB** ส่วนงานประมวลผลไฟล์/AI จะ Proxy ต่อไปยัง Python Worker
-3. **AI & OCR Worker (`apps/api` พอร์ต `8000`)** — ประมวลผลเอกสาร (PDF/DOCX/Image), OCR หลายชั้น (`PP-OCRv5` → `Vision-LLM` → `Tesseract`), ตัดรูปผู้สมัคร, คำนวณคะแนน, วิเคราะห์ HR Verdict, และซิงก์แคตตาล็อกงานแบบ Read-Only จาก UAT
+3. **AI & OCR Worker (`apps/api` พอร์ต `8000`)** — ประมวลผลเอกสาร (PDF/DOCX/Image), ส่งภาพทำ OCR ผ่าน UAT API (`POST /api/v1/ocr`), ตัดรูปผู้สมัคร, คำนวณคะแนน, วิเคราะห์ HR Verdict และเชื่อมต่อ MongoDB (`job_criteria`, `scans`, `catalog_meta`, `uat_recommend_cache`, `uat_resume_job_scores`) โดยตรงพร้อม In-memory TTL Cache 30 วินาที
 
 ### ลำดับการสื่อสาร (API Flow Overview)
 
@@ -20,12 +20,14 @@ sequenceDiagram
     autonumber
     actor HR as HR / ผู้ใช้งาน (Vue 2 :3000)
     participant GW as API Gateway (Express :4000)
-    participant DB as MongoDB
+    participant DB as MongoDB (Single Source of Truth)
     participant PY as AI/OCR Worker (FastAPI :8000)
     participant UAT as UAT Job AI (Read-Only)
 
     HR->>GW: POST /api/scan (อัปโหลดไฟล์ + เกณฑ์)
     GW->>PY: Proxy multipart ไป /api/scan
+    PY->>UAT: POST /api/v1/ocr (กรณีไฟล์ภาพ/สแกน)
+    UAT-->>PY: ข้อความที่อ่านได้
     PY-->>GW: คืน ScanReport (คะแนน, HR Verdict, รูป, extractedText)
     GW-->>HR: ส่งผลลัพธ์กลับหน้าเว็บ
 
@@ -41,10 +43,15 @@ sequenceDiagram
     Note over PY,UAT: Background Sync ทุก 6 ชม. หรือกด Sync เอง
     HR->>GW: POST /api/criteria/sync
     GW->>PY: POST /api/criteria/sync
-    PY->>UAT: ดึงรายการตำแหน่งงาน (Read-Only)
+    PY->>UAT: POST /api/v1/scoring-all (ดึงรายการตำแหน่งงาน Read-Only)
     UAT-->>PY: รายการงาน
-    PY-->>GW: อัปเดต SQLite & ส่งต่อให้ Gateway บันทึกลง MongoDB
+    PY->>DB: อัปเดต job_criteria & catalog_meta ใน MongoDB โดยตรง
+    PY-->>GW: ส่งสรุปผล Sync กลับ
 ```
+
+### โครงสร้างฐานข้อมูลกลาง (ERD — Unified MongoDB)
+
+![iScan ERD Unified MongoDB](./images/fig5_erd_mongodb.png)
 
 ---
 

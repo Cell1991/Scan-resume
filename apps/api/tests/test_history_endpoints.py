@@ -8,10 +8,7 @@ from app.main import app
 
 
 @pytest.fixture
-def isolated_history_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    db_file = tmp_path / "test_history.db"
-    test_settings = Settings(history_db_path=str(db_file))
-    monkeypatch.setattr("app.services.history_store.get_settings", lambda: test_settings)
+def isolated_history_client():
     yield TestClient(app)
 
 

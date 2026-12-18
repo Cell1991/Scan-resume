@@ -1,17 +1,11 @@
-"""Company job criteria catalog endpoints backed by local SQLite mirror of UAT jobs.
-
-Strictly read-only toward UAT: syncing pulls real job titles & categories once
-into local SQLite; all HR edits, additions, and deletions happen locally only.
-"""
+"""Company job criteria catalog endpoints backed by MongoDB."""
 
 from __future__ import annotations
 
 import time
 from fastapi import APIRouter, HTTPException, Query
 
-from app.core.config import get_settings
 from app.schemas.scan import (
-    CompanyCatalogSyncResponse,
     CompanyCriteriaListResponse,
     CompanyCriteriaProfile,
     CompanyCriteriaUpsertRequest,
@@ -21,12 +15,6 @@ from app.services.jobs.company_catalog import (
     get_catalog_stats,
     list_company_profiles,
     save_company_profile,
-    upsert_uat_jobs_snapshot,
-)
-from app.services.jobs.job_score_client import (
-    JobScoreSecurityError,
-    JobScoreUpstreamError,
-    fetch_all_uat_jobs_readonly,
 )
 
 router = APIRouter()
@@ -37,17 +25,8 @@ async def get_criteria_catalog(
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=600, ge=1, le=1000),
 ) -> CompanyCriteriaListResponse:
-    """List real company job criteria from local SQLite mirror (auto-syncs once if empty)."""
+    """List company job criteria stored in MongoDB."""
     stats = get_catalog_stats()
-    if stats["count"] == 0 and get_settings().job_score_enabled:
-        try:
-            uat_jobs = await fetch_all_uat_jobs_readonly()
-            if uat_jobs:
-                upsert_uat_jobs_snapshot(uat_jobs)
-                stats = get_catalog_stats()
-        except (JobScoreSecurityError, JobScoreUpstreamError):
-            pass
-
     profiles = list_company_profiles(q=q, limit=limit)
     return CompanyCriteriaListResponse(
         count=stats["count"],
@@ -55,24 +34,6 @@ async def get_criteria_catalog(
         last_synced_at=stats["last_synced_at"],
         profiles=[CompanyCriteriaProfile(**p) for p in profiles],
     )
-
-
-@router.post("/criteria/sync", response_model=CompanyCatalogSyncResponse)
-async def sync_criteria_from_uat() -> CompanyCatalogSyncResponse:
-    """Read-only sync of real company jobs from UAT into local SQLite (preserves local edits)."""
-    try:
-        uat_jobs = await fetch_all_uat_jobs_readonly()
-    except (JobScoreSecurityError, JobScoreUpstreamError) as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"ไม่สามารถซิงก์ตำแหน่งงานจากระบบ UAT ได้ ({exc})",
-        ) from exc
-
-    if not uat_jobs:
-        raise HTTPException(status_code=502, detail="ไม่พบตำแหน่งงานจากระบบ UAT")
-
-    result = upsert_uat_jobs_snapshot(uat_jobs)
-    return CompanyCatalogSyncResponse(**result)
 
 
 def _upsert_local_criteria(

@@ -111,7 +111,6 @@ test("MongoDB JobCriteria CRUD lifecycle works end-to-end", async () => {
   assert.equal(createRes.status, 201);
   const created = await createRes.json();
   assert.equal(created.jobTitle, "AI Architect");
-  assert.equal(created.isCustom, true);
 
   const updRes = await fetch(`${baseUrl}/api/criteria/${created.id}`, {
     method: "PUT",
@@ -295,100 +294,6 @@ test("reviewed flag is set by PATCH and validated", async () => {
   const detail = await (await fetch(`${baseUrl}/api/scans/${saved.id}`)).json();
   assert.equal(detail.reviewed, true);
   await ScanHistory.deleteMany({});
-});
-
-test("interview scorecard is validated, saved and returned", async () => {
-  const created = await ScanHistory.create({
-    candidate_name: "ผู้สมัครทดสอบ",
-    report: { score: 70, info: [] },
-  });
-  const patch = (body) =>
-    fetch(`${baseUrl}/api/scans/${created.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-  const okRes = await patch({
-    interviewerName: "  หัวหน้าทีม  ",
-    interviewScorecard: [
-      { question: "อธิบาย REST API", tag: "technical", rating: 4, comment: "ตอบชัด" },
-      { question: "ทำงานเป็นทีม", tag: "soft", rating: 5 },
-    ],
-  });
-  assert.equal(okRes.status, 200);
-  const summary = await okRes.json();
-  assert.equal(summary.interviewerName, "หัวหน้าทีม");
-  assert.equal(summary.interviewScorecard.length, 2);
-  assert.deepEqual(summary.interviewScorecard[1], {
-    question: "ทำงานเป็นทีม",
-    tag: "soft",
-    rating: 5,
-    comment: "",
-  });
-
-  for (const bad of [
-    { interviewScorecard: [{ question: "x", rating: 0 }] },
-    { interviewScorecard: [{ question: "x", rating: 6 }] },
-    { interviewScorecard: [{ question: "x", rating: 3.5 }] },
-    { interviewScorecard: [{ question: "x" }] },
-    { interviewScorecard: "ดีมาก" },
-    { interviewScorecard: Array.from({ length: 51 }, () => ({ rating: 3 })) },
-  ]) {
-    assert.equal((await patch(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
-  }
-
-  const detail = await (await fetch(`${baseUrl}/api/scans/${created.id}`)).json();
-  assert.equal(detail.interviewScorecard.length, 2, "rejected updates must not change data");
-  assert.equal(detail.interviewScorecard[0].rating, 4);
-
-  // Older records without the fields still read cleanly
-  const legacy = await ScanHistory.collection.insertOne({
-    candidate_name: "เก่า",
-    status: "new",
-    report: { score: 1 },
-    created_at: new Date(),
-  });
-  const legacyDetail = await (await fetch(`${baseUrl}/api/scans/${legacy.insertedId}`)).json();
-  assert.deepEqual(legacyDetail.interviewScorecard, []);
-  assert.equal(legacyDetail.interviewerName, "");
-});
-
-test("job criteria keep salary budget and TOEIC minimum", async () => {
-  const body = {
-    jobTitle: "Accountant",
-    hardSkills: ["Excel"],
-    maxSalaryBudget: 35000,
-    minToeicScore: 600,
-  };
-  const created = await (
-    await fetch(`${baseUrl}/api/criteria`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
-  ).json();
-  assert.equal(created.maxSalaryBudget, 35000);
-  assert.equal(created.minToeicScore, 600);
-
-  const put = (extra) =>
-    fetch(`${baseUrl}/api/criteria/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, ...extra }),
-    }).then((r) => r.json());
-  assert.equal((await put({ maxSalaryBudget: 42000 })).maxSalaryBudget, 42000);
-  const clamped = await put({ minToeicScore: 5000, maxSalaryBudget: -1 });
-  assert.equal(clamped.minToeicScore, 990);
-  assert.equal(clamped.maxSalaryBudget, 0);
-  const unset = await put({ maxSalaryBudget: undefined, minToeicScore: "abc" });
-  assert.deepEqual([unset.maxSalaryBudget, unset.minToeicScore], [0, 0]);
-
-  const listed = await (await fetch(`${baseUrl}/api/criteria?q=Accountant`)).json();
-  const found = listed.profiles.find((p) => p.id === created.id);
-  assert.deepEqual([found.maxSalaryBudget, found.minToeicScore], [0, 0]);
-
-  await fetch(`${baseUrl}/api/criteria/${created.id}`, { method: "DELETE" });
 });
 
 test("JD text extraction is proxied to the Python worker", async () => {

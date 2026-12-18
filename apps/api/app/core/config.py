@@ -15,10 +15,16 @@ class Settings(BaseSettings):
     max_docx_compression_ratio: float = 100.0
     max_pdf_pages: int = 10
 
-    # OCR for image-only PDF pages, broken-encoding PDFs, and image uploads (UAT /api/v1/ocr)
+    # OCR for image-only PDF pages, broken-encoding PDFs, and image uploads
+    # Primary: UAT /api/v1/ocr; Fallback: local PP-OCRv5 -> Tesseract ("auto")
     ocr_enabled: bool = True
+    ocr_engine: str = "auto"
+    ocr_models_dir: str = ""  # default: apps/api/models/ocr (auto-downloaded if missing & allowed)
+    ocr_auto_download_models: bool = True
+    ocr_languages: str = "tha+eng"
     ocr_dpi: int = 300
     ocr_min_chars_per_page: int = 50  # pages with less native text than this are OCR'd
+    tessdata_dir: str = ""  # default: TESSDATA_PREFIX, then apps/api/tessdata
 
     # LLM Critique Settings (optional — falls back to deterministic bullet critique if unset)
     llm_provider: str = "gemini"
@@ -27,8 +33,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
 
-    # Scan History SQLite Storage
-    history_db_path: str = "data/scan_history.db"
+    # Shared MongoDB Storage (Single Source of Truth with Gateway)
+    mongodb_uri: str = "mongodb://127.0.0.1:27017/iscan"
 
     # External UAT Job Scoring AI (strictly UAT-only; PRD is blocked in client)
     job_score_enabled: bool = False

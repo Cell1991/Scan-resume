@@ -1,25 +1,24 @@
-"""Local SQLite mirror of the company's real UAT job catalog + ultra-fast (<15ms) matcher.
+"""MongoDB-backed company job catalog + ultra-fast (<15ms) matcher.
 
 Design goals:
 - 100% READ-ONLY toward UAT (never writes, edits, or deletes upstream jobs).
-- Mirrors real company positions once into local SQLite (`data/company_catalog.db`),
-  so listing criteria, editing criteria locally, and recommending top jobs run in < 15ms
-  (~700x faster than calling UAT scoring-all on every scan).
-- Preserves HR's local customizations (`is_custom=1`) across catalog re-syncs.
+- Single Source of Truth in shared MongoDB (`job_criteria`, `catalog_meta`),
+  eliminating duplicate SQLite storage and cross-service mirror syncs.
+- Short-TTL in-memory cache so listing criteria and recommending top jobs run in < 15ms.
+- Preserves HR's local customizations (`isCustom=True`) across catalog re-syncs.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
-import json
-from pathlib import Path
 import re
-import sqlite3
-from typing import Any, Iterator
+import time
+from typing import Any
 
-from app.core.config import get_settings
+from pymongo import ASCENDING, DESCENDING, UpdateOne
+
+from app.core.database import get_db
 from app.services.scoring.ats_scorer import (
     HARD_SKILL_ALIASES,
     SOFT_SKILL_ALIASES,
@@ -360,155 +359,51 @@ def _infer_profile_from_uat_job(position: str, categories: list[str]) -> tuple[l
     return hard[:10], must[:5], soft[:5], min_exp
 
 
-# In-memory read cache keyed by resolved DB path (invalidated on any local write/sync)
-_PROFILES_CACHE: dict[str, list[dict[str, Any]]] = {}
+# Short-TTL in-memory read cache (30s) so Gateway writes appear promptly while keeping
+# recommend_jobs sub-5ms without querying MongoDB on every request.
+_CACHE_TTL_SECONDS = 30.0
+_PROFILES_CACHE: dict[int, tuple[float, list[dict[str, Any]]]] = {}
 
 
-def _invalidate_cache(db_path: Path | None = None) -> None:
-    if db_path is None:
-        _PROFILES_CACHE.clear()
-    else:
-        _PROFILES_CACHE.pop(str(db_path), None)
+def _invalidate_cache(_unused: Any = None) -> None:
+    _PROFILES_CACHE.clear()
 
 
-_API_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _catalog_db_path() -> Path:
-    hist_path = Path(get_settings().history_db_path)
-    if not hist_path.is_absolute():
-        hist_path = _API_ROOT / hist_path
-    return hist_path.parent / "company_catalog.db"
-
-
-def _ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS company_jobs (
-            id TEXT PRIMARY KEY,
-            uat_job_id TEXT NOT NULL DEFAULT '',
-            job_title TEXT NOT NULL,
-            category TEXT NOT NULL DEFAULT 'อื่นๆ',
-            hard_skills_json TEXT NOT NULL,
-            must_have_json TEXT NOT NULL,
-            soft_skills_json TEXT NOT NULL,
-            min_experience_years REAL NOT NULL DEFAULT 0,
-            categories_json TEXT NOT NULL DEFAULT '[]',
-            full_score REAL NOT NULL DEFAULT 10,
-            source TEXT NOT NULL DEFAULT 'uat',
-            is_custom INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    # Safe migration if upgrading an existing SQLite DB created before `category` existed
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(company_jobs)").fetchall()}
-    if "category" not in cols:
-        conn.execute("ALTER TABLE company_jobs ADD COLUMN category TEXT NOT NULL DEFAULT 'อื่นๆ'")
-        for row in conn.execute("SELECT id, job_title FROM company_jobs").fetchall():
-            conn.execute(
-                "UPDATE company_jobs SET category = ? WHERE id = ?",
-                (classify_job_category(row["job_title"]), row["id"]),
-            )
-
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS catalog_meta (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS uat_recommend_cache (
-            resume_hash TEXT PRIMARY KEY,
-            items_json TEXT NOT NULL,
-            total_catalog_jobs INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS uat_resume_job_scores (
-            resume_hash TEXT NOT NULL,
-            job_id TEXT NOT NULL,
-            position TEXT NOT NULL,
-            position_norm TEXT NOT NULL,
-            final_score REAL NOT NULL,
-            total_score REAL NOT NULL DEFAULT 0,
-            full_score REAL NOT NULL DEFAULT 10,
-            score_details_json TEXT NOT NULL DEFAULT '{}',
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (resume_hash, job_id)
-        )
-        """
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_uat_scores_pos ON uat_resume_job_scores(resume_hash, position_norm)"
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_company_jobs_title ON company_jobs(job_title COLLATE NOCASE)"
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_company_jobs_category ON company_jobs(category)"
-    )
-    conn.commit()
-
-
-@contextmanager
-def _get_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    resolved = db_path or _catalog_db_path()
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(resolved), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        _ensure_schema(conn)
-        yield conn
-    finally:
-        conn.close()
-
-
-def _row_to_profile(row: sqlite3.Row) -> dict[str, Any]:
-    cat = row["category"] if "category" in row.keys() and row["category"] else classify_job_category(row["job_title"])
+def _doc_to_profile(doc: dict[str, Any]) -> dict[str, Any]:
+    title = str(doc.get("jobTitle") or "")
+    cat = str(doc.get("category") or "").strip() or classify_job_category(title)
     return {
-        "id": row["id"],
-        "uatJobId": row["uat_job_id"],
-        "jobTitle": row["job_title"],
+        "id": str(doc.get("profileId") or ""),
+        "uatJobId": str(doc.get("uatJobId") or ""),
+        "jobTitle": title,
         "category": cat,
-        "hardSkills": json.loads(row["hard_skills_json"]),
-        "mustHaveSkills": json.loads(row["must_have_json"]),
-        "softSkills": json.loads(row["soft_skills_json"]),
-        "minExperienceYears": float(row["min_experience_years"]),
-        "categories": json.loads(row["categories_json"]),
-        "source": row["source"],
-        "isCustom": bool(row["is_custom"]),
+        "hardSkills": list(doc.get("hardSkills") or []),
+        "mustHaveSkills": list(doc.get("mustHaveSkills") or []),
+        "softSkills": list(doc.get("softSkills") or []),
+        "minExperienceYears": float(doc.get("minExperienceYears") or 0.0),
+        "categories": list(doc.get("categories") or []),
+        "source": str(doc.get("source") or "custom"),
+        "isCustom": bool(doc.get("isCustom", False)),
     }
 
 
-def get_catalog_stats(db_path: Path | None = None) -> dict[str, Any]:
-    with _get_conn(db_path) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM company_jobs").fetchone()[0]
-        meta_row = conn.execute(
-            "SELECT value FROM catalog_meta WHERE key = 'last_synced_at'"
-        ).fetchone()
-        raw_total_row = conn.execute(
-            "SELECT value FROM catalog_meta WHERE key = 'uat_raw_total'"
-        ).fetchone()
+def get_catalog_stats(_unused: Any = None) -> dict[str, Any]:
+    db = get_db()
+    count = db["job_criteria"].count_documents({})
+    meta = db["catalog_meta"].find_one({"key": "main"}) or {}
     return {
         "count": int(count),
-        "last_synced_at": meta_row["value"] if meta_row else None,
-        "uat_raw_total": int(raw_total_row["value"]) if raw_total_row else 0,
+        "last_synced_at": meta.get("last_synced_at"),
+        "uat_raw_total": int(meta.get("uat_raw_total") or 0),
     }
 
 
-def is_catalog_stale(max_age_hours: float = 6.0, db_path: Path | None = None) -> bool:
-    stats = get_catalog_stats(db_path=db_path)
+def is_catalog_stale(max_age_hours: float = 6.0, _unused: Any = None) -> bool:
+    stats = get_catalog_stats()
     if stats["count"] == 0 or not stats["last_synced_at"]:
         return True
     try:
-        synced_dt = datetime.fromisoformat(stats["last_synced_at"])
+        synced_dt = datetime.fromisoformat(str(stats["last_synced_at"]))
         if synced_dt.tzinfo is None:
             synced_dt = synced_dt.replace(tzinfo=timezone.utc)
         return (datetime.now(timezone.utc) - synced_dt) >= timedelta(hours=max_age_hours)
@@ -518,13 +413,14 @@ def is_catalog_stale(max_age_hours: float = 6.0, db_path: Path | None = None) ->
 
 def upsert_uat_jobs_snapshot(
     uat_jobs: list[dict[str, Any]],
-    db_path: Path | None = None,
+    db_path: Any = None,
 ) -> dict[str, Any]:
-    """Deduplicate real UAT jobs by normalized position title and save locally.
+    """Deduplicate real UAT jobs by normalized position title and save to MongoDB.
 
-    Filters out QA test / junk records and preserves any HR-customized rows (`is_custom=1`).
+    Filters out QA test / junk records and preserves any HR-customized rows (`isCustom=True`).
     """
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
     by_title: dict[str, dict[str, Any]] = {}
     for job in uat_jobs:
         jid = str(job.get("job_id") or "").strip()
@@ -536,70 +432,84 @@ def upsert_uat_jobs_snapshot(
         if existing is None or len(job.get("categories") or []) > len(existing.get("categories") or []):
             by_title[key] = {**job, "job_id": jid, "position": pos}
 
-    with _get_conn(db_path) as conn:
-        # Remove any previously stored non-custom junk rows cleanly
-        for r in conn.execute("SELECT id, uat_job_id, job_title FROM company_jobs WHERE is_custom = 0").fetchall():
-            if is_junk_job_record(r["uat_job_id"], r["job_title"]):
-                conn.execute("DELETE FROM company_jobs WHERE id = ?", (r["id"],))
+    db = get_db()
+    col = db["job_criteria"]
 
-        custom_ids = {
-            r["id"]
-            for r in conn.execute(
-                "SELECT id FROM company_jobs WHERE is_custom = 1"
-            ).fetchall()
-        }
-        inserted_or_updated = 0
-        for job in by_title.values():
-            pid = f"uat-{job['job_id']}"
-            if pid in custom_ids:
-                continue
-            hard, must, soft, min_exp = _infer_profile_from_uat_job(
-                job["position"], job.get("categories") or []
-            )
-            cat = classify_job_category(job["position"])
-            conn.execute(
-                """
-                INSERT INTO company_jobs (
-                    id, uat_job_id, job_title, category, hard_skills_json, must_have_json,
-                    soft_skills_json, min_experience_years, categories_json,
-                    full_score, source, is_custom, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uat', 0, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    job_title = excluded.job_title,
-                    category = excluded.category,
-                    categories_json = excluded.categories_json,
-                    full_score = excluded.full_score,
-                    updated_at = excluded.updated_at
-                WHERE company_jobs.is_custom = 0
-                """,
-                (
-                    pid,
-                    str(job["job_id"]),
-                    job["position"],
-                    cat,
-                    json.dumps(hard, ensure_ascii=False),
-                    json.dumps(must, ensure_ascii=False),
-                    json.dumps(soft, ensure_ascii=False),
-                    min_exp,
-                    json.dumps(job.get("categories") or [], ensure_ascii=False),
-                    float(job.get("full_score") or 10.0),
-                    now,
-                ),
-            )
-            inserted_or_updated += 1
+    # Remove any previously stored non-custom junk rows cleanly
+    junk_ids = [
+        d["profileId"]
+        for d in col.find({"isCustom": {"$ne": True}}, {"profileId": 1, "uatJobId": 1, "jobTitle": 1})
+        if is_junk_job_record(str(d.get("uatJobId") or ""), str(d.get("jobTitle") or ""))
+    ]
+    if junk_ids:
+        col.delete_many({"profileId": {"$in": junk_ids}, "isCustom": {"$ne": True}})
 
-        conn.execute(
-            "INSERT OR REPLACE INTO catalog_meta (key, value) VALUES ('last_synced_at', ?)",
-            (now,),
+    custom_ids = {
+        d["profileId"]
+        for d in col.find({"isCustom": True}, {"profileId": 1})
+    }
+
+    ops: list[UpdateOne] = []
+    inserted_or_updated = 0
+    for job in by_title.values():
+        pid = f"uat-{job['job_id']}"
+        if pid in custom_ids:
+            continue
+        hard, must, soft, min_exp = _infer_profile_from_uat_job(
+            job["position"], job.get("categories") or []
         )
-        conn.execute(
-            "INSERT OR REPLACE INTO catalog_meta (key, value) VALUES ('uat_raw_total', ?)",
-            (str(len(uat_jobs)),),
+        cat = classify_job_category(job["position"])
+        ops.append(
+            UpdateOne(
+                {"profileId": pid, "isCustom": {"$ne": True}},
+                {
+                    "$set": {
+                        "profileId": pid,
+                        "uatJobId": str(job["job_id"]),
+                        "jobTitle": job["position"],
+                        "category": cat,
+                        "hardSkills": hard,
+                        "mustHaveSkills": must,
+                        "softSkills": soft,
+                        "minExperienceYears": float(min_exp),
+                        "categories": list(job.get("categories") or []),
+                        "source": "uat",
+                        "isCustom": False,
+                        "updated_at": now_dt,
+                    },
+                    "$setOnInsert": {
+                        "maxSalaryBudget": 0,
+                        "minToeicScore": 0,
+                        "created_at": now_dt,
+                    },
+                },
+                upsert=True,
+            )
         )
-        conn.commit()
-        total_now = conn.execute("SELECT COUNT(*) FROM company_jobs").fetchone()[0]
+        inserted_or_updated += 1
 
-    _invalidate_cache(db_path)
+    if ops:
+        try:
+            col.bulk_write(ops, ordered=False)
+        except TypeError:
+            # Fallback for mongomock < 4.3 whose BulkOperationBuilder rejects pymongo 4.10's `sort` kwarg
+            for op in ops:
+                col.update_one(op._filter, op._doc, upsert=bool(op._upsert))
+
+    db["catalog_meta"].update_one(
+        {"key": "main"},
+        {
+            "$set": {
+                "last_synced_at": now,
+                "uat_raw_total": len(uat_jobs),
+                "updatedAt": now_dt,
+            },
+            "$setOnInsert": {"createdAt": now_dt},
+        },
+        upsert=True,
+    )
+    total_now = col.count_documents({})
+    _invalidate_cache()
     return {
         "synced_unique_jobs": inserted_or_updated,
         "total_catalog_jobs": int(total_now),
@@ -611,21 +521,23 @@ def upsert_uat_jobs_snapshot(
 def list_company_profiles(
     q: str = "",
     limit: int = 1000,
-    db_path: Path | None = None,
+    db_path: Any = None,
 ) -> list[dict[str, Any]]:
-    resolved = db_path or _catalog_db_path()
-    cache_key = str(resolved)
-    all_profiles = _PROFILES_CACHE.get(cache_key)
-    if all_profiles is None:
-        with _get_conn(resolved) as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM company_jobs
-                ORDER BY is_custom DESC, job_title COLLATE NOCASE ASC
-                """
-            ).fetchall()
-        all_profiles = [_row_to_profile(r) for r in rows]
-        _PROFILES_CACHE[cache_key] = all_profiles
+    db = get_db()
+    cache_key = id(db)
+    cached = _PROFILES_CACHE.get(cache_key)
+    now_mono = time.monotonic()
+    if cached is not None and (now_mono - cached[0]) < _CACHE_TTL_SECONDS:
+        all_profiles = cached[1]
+    else:
+        docs = list(
+            db["job_criteria"]
+            .find({})
+            .sort([("isCustom", DESCENDING), ("jobTitle", ASCENDING)])
+        )
+        docs.sort(key=lambda d: (0 if d.get("isCustom") else 1, str(d.get("jobTitle") or "").lower()))
+        all_profiles = [_doc_to_profile(d) for d in docs]
+        _PROFILES_CACHE[cache_key] = (now_mono, all_profiles)
 
     if q.strip():
         needle = q.strip().lower()
@@ -649,58 +561,42 @@ def save_company_profile(
     soft_skills: list[str],
     min_experience_years: float,
     category: str = "",
-    db_path: Path | None = None,
+    db_path: Any = None,
 ) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
     clean_title = job_title.strip()
     resolved_cat = category.strip() or classify_job_category(clean_title)
-    with _get_conn(db_path) as conn:
-        existing = conn.execute(
-            "SELECT * FROM company_jobs WHERE id = ?", (profile_id,)
-        ).fetchone()
-        uat_job_id = existing["uat_job_id"] if existing else ""
-        categories_json = existing["categories_json"] if existing else "[]"
-        full_score = existing["full_score"] if existing else 10.0
-        source = existing["source"] if existing else "custom"
-
-        conn.execute(
-            """
-            INSERT INTO company_jobs (
-                id, uat_job_id, job_title, category, hard_skills_json, must_have_json,
-                soft_skills_json, min_experience_years, categories_json,
-                full_score, source, is_custom, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                job_title = excluded.job_title,
-                category = excluded.category,
-                hard_skills_json = excluded.hard_skills_json,
-                must_have_json = excluded.must_have_json,
-                soft_skills_json = excluded.soft_skills_json,
-                min_experience_years = excluded.min_experience_years,
-                is_custom = 1,
-                updated_at = excluded.updated_at
-            """,
-            (
-                profile_id,
-                uat_job_id,
-                clean_title,
-                resolved_cat,
-                json.dumps(hard_skills, ensure_ascii=False),
-                json.dumps(must_have_skills, ensure_ascii=False),
-                json.dumps(soft_skills, ensure_ascii=False),
-                max(0.0, float(min_experience_years or 0.0)),
-                categories_json,
-                full_score,
-                source,
-                now,
-            ),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM company_jobs WHERE id = ?", (profile_id,)
-        ).fetchone()
-    _invalidate_cache(db_path)
-    return _row_to_profile(row)
+    db = get_db()
+    col = db["job_criteria"]
+    existing = col.find_one({"profileId": profile_id}) or {}
+    col.update_one(
+        {"profileId": profile_id},
+        {
+            "$set": {
+                "profileId": profile_id,
+                "uatJobId": str(existing.get("uatJobId") or ""),
+                "jobTitle": clean_title,
+                "category": resolved_cat,
+                "hardSkills": list(hard_skills),
+                "mustHaveSkills": list(must_have_skills),
+                "softSkills": list(soft_skills),
+                "minExperienceYears": max(0.0, float(min_experience_years or 0.0)),
+                "categories": list(existing.get("categories") or []),
+                "source": str(existing.get("source") or "custom"),
+                "isCustom": True,
+                "updated_at": now_dt,
+            },
+            "$setOnInsert": {
+                "maxSalaryBudget": 0,
+                "minToeicScore": 0,
+                "created_at": now_dt,
+            },
+        },
+        upsert=True,
+    )
+    saved = col.find_one({"profileId": profile_id}) or {}
+    _invalidate_cache()
+    return _doc_to_profile(saved)
 
 
 def get_cached_uat_recommendations(
@@ -709,23 +605,20 @@ def get_cached_uat_recommendations(
     limit: int = 4,
     exclude_title: str = "",
     ttl_hours: float = 24.0,
-    db_path: Path | None = None,
+    db_path: Any = None,
 ) -> tuple[list[dict[str, Any]], int] | None:
-    """Return fresh cached UAT AI recommendations in < 2ms, filtered cleanly by exclude_title."""
-    with _get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT items_json, total_catalog_jobs, created_at FROM uat_recommend_cache WHERE resume_hash = ?",
-            (resume_hash,),
-        ).fetchone()
-    if row is None:
+    """Return fresh cached UAT AI recommendations in < 5ms, filtered cleanly by exclude_title."""
+    db = get_db()
+    doc = db["uat_recommend_cache"].find_one({"resume_hash": resume_hash})
+    if doc is None:
         return None
     try:
-        created = datetime.fromisoformat(row["created_at"])
+        created = datetime.fromisoformat(str(doc.get("created_at") or ""))
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
         if (datetime.now(timezone.utc) - created) > timedelta(hours=ttl_hours):
             return None
-        raw_items = json.loads(row["items_json"])
+        raw_items = doc.get("items") or []
     except (ValueError, TypeError):
         return None
     if not isinstance(raw_items, list) or not raw_items:
@@ -747,19 +640,19 @@ def get_cached_uat_recommendations(
         picked.append(it)
         if len(picked) >= limit:
             break
-    return picked, int(row["total_catalog_jobs"] or 0)
+    return picked, int(doc.get("total_catalog_jobs") or 0)
 
 
 def save_cached_uat_recommendations(
     resume_hash: str,
     uat_items: list[dict[str, Any]],
     total_catalog_jobs: int,
-    db_path: Path | None = None,
+    db_path: Any = None,
 ) -> list[dict[str, Any]]:
-    """Clean, deduplicate, and map live UAT AI scores to local catalog IDs, caching BOTH
-    the top recommendation list AND all per-job scores in SQLite for < 1ms lookups.
+    """Clean, deduplicate, and map live UAT AI scores to catalog IDs, caching BOTH
+    the top recommendation list AND all per-job scores in MongoDB.
     """
-    profiles = list_company_profiles(limit=2000, db_path=db_path)
+    profiles = list_company_profiles(limit=2000)
     by_uat_id = {p["uatJobId"]: p for p in profiles if p.get("uatJobId")}
     by_title_low = {p["jobTitle"].strip().lower(): p for p in profiles}
 
@@ -814,58 +707,45 @@ def save_cached_uat_recommendations(
         return []
 
     now = datetime.now(timezone.utc).isoformat()
-    with _get_conn(db_path) as conn:
-        if top_cleaned:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO uat_recommend_cache (
-                    resume_hash, items_json, total_catalog_jobs, created_at
-                ) VALUES (?, ?, ?, ?)
-                """,
-                (
-                    resume_hash,
-                    json.dumps(top_cleaned, ensure_ascii=False),
-                    int(total_catalog_jobs or len(profiles)),
-                    now,
-                ),
-            )
-        conn.execute(
-            "DELETE FROM uat_resume_job_scores WHERE resume_hash = ?",
-            (resume_hash,),
+    db = get_db()
+    if top_cleaned:
+        db["uat_recommend_cache"].update_one(
+            {"resume_hash": resume_hash},
+            {
+                "$set": {
+                    "resume_hash": resume_hash,
+                    "items": top_cleaned,
+                    "total_catalog_jobs": int(total_catalog_jobs or len(profiles)),
+                    "created_at": now,
+                }
+            },
+            upsert=True,
         )
-        conn.executemany(
-            """
-            INSERT OR REPLACE INTO uat_resume_job_scores (
-                resume_hash, job_id, position, position_norm,
-                final_score, total_score, full_score, score_details_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    resume_hash,
-                    it["job_id"],
-                    it["position"],
-                    re.sub(r"\s+", " ", it["position"]).strip().lower(),
-                    it["final_score"],
-                    it["total_score"],
-                    it["full_score"],
-                    json.dumps(it["score_details"], ensure_ascii=False),
-                    now,
-                )
-                for it in per_job_rows.values()
-            ],
-        )
-        conn.commit()
+    db["uat_resume_job_scores"].delete_many({"resume_hash": resume_hash})
+    db["uat_resume_job_scores"].insert_many(
+        [
+            {
+                "resume_hash": resume_hash,
+                "job_id": it["job_id"],
+                "position": it["position"],
+                "position_norm": re.sub(r"\s+", " ", it["position"]).strip().lower(),
+                "final_score": it["final_score"],
+                "total_score": it["total_score"],
+                "full_score": it["full_score"],
+                "score_details": it["score_details"],
+                "created_at": now,
+            }
+            for it in per_job_rows.values()
+        ]
+    )
     return top_cleaned
 
 
-def delete_company_profile(profile_id: str, db_path: Path | None = None) -> bool:
-    with _get_conn(db_path) as conn:
-        cur = conn.execute("DELETE FROM company_jobs WHERE id = ?", (profile_id,))
-        conn.commit()
-        deleted = cur.rowcount > 0
+def delete_company_profile(profile_id: str, db_path: Any = None) -> bool:
+    res = get_db()["job_criteria"].delete_one({"profileId": profile_id})
+    deleted = res.deleted_count > 0
     if deleted:
-        _invalidate_cache(db_path)
+        _invalidate_cache()
     return deleted
 
 
