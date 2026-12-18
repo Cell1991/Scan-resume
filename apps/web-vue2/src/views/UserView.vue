@@ -74,9 +74,21 @@
           />
           <span class="text-truncate" style="font-size: 12.5px; color: #5d6270">ไฟล์: {{ fileName }}</span>
         </div>
-        <button type="button" class="nx-btn nx-btn-soft" style="height: 38px" @click="reset">
-          อัปโหลดไฟล์ใหม่
-        </button>
+        <div class="d-flex flex-wrap align-center" style="gap: 8px">
+          <button
+            v-if="canPreview"
+            type="button"
+            class="nx-btn nx-btn-soft"
+            style="height: 38px"
+            @click="previewOpen = true"
+          >
+            ดูไฟล์เรซูเม่
+          </button>
+          <span v-else-if="file" style="font-size: 12px; color: #5d6270">ไฟล์ Word ดูตัวอย่างในเว็บไม่ได้</span>
+          <button type="button" class="nx-btn nx-btn-soft" style="height: 38px" @click="reset">
+            อัปโหลดไฟล์ใหม่
+          </button>
+        </div>
       </div>
 
       <p class="mb-0" style="font-size: 13.5px; color: #5d6270">
@@ -108,12 +120,20 @@
         </button>
       </div>
     </div>
+
+    <ResumePreviewWindow
+      :open="previewOpen && canPreview"
+      :file-url="previewUrl"
+      :filename="fileName"
+      @close="previewOpen = false"
+    />
   </div>
 </template>
 
 <script>
 import { mapState } from "vuex";
 import RolePicker from "@/components/ui/RolePicker.vue";
+import ResumePreviewWindow from "@/components/scanner/ResumePreviewWindow.vue";
 import CandidateEditForm, { DOB_LABEL, buildEditableCandidate } from "@/components/scanner/CandidateEditForm.vue";
 import { reevaluateScanReport, saveScanHistory, scanResume, uploadScanFile } from "@/services/api";
 import { formatDob, normalizeInfoRows } from "@/utils/educationParser";
@@ -177,7 +197,7 @@ function withCandidateEdits(report, candidate) {
 
 export default {
   name: "UserView",
-  components: { RolePicker, CandidateEditForm },
+  components: { RolePicker, CandidateEditForm, ResumePreviewWindow },
   data() {
     return {
       selectedId: "",
@@ -188,6 +208,8 @@ export default {
       report: null,
       candidate: null,
       file: null,
+      previewUrl: "",
+      previewOpen: false,
       fileWarning: "",
       scannedProfileId: "",
       saveState: "idle",
@@ -200,6 +222,10 @@ export default {
     ...mapState(["profiles"]),
     positionOptions() {
       return profileOptions(this.profiles);
+    },
+    /** PDF and images open in the browser; Word files do not. */
+    canPreview() {
+      return Boolean(this.previewUrl) && !/\.docx$/i.test(this.fileName || "");
     },
     selectedProfile() {
       return this.profiles.find((p) => p.id === this.selectedId) || null;
@@ -221,7 +247,15 @@ export default {
   created() {
     this.restoreDraft();
   },
+  beforeDestroy() {
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+  },
   watch: {
+    file(next) {
+      if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+      this.previewUrl = next ? URL.createObjectURL(next) : "";
+      if (!next) this.previewOpen = false;
+    },
     draft: {
       deep: true,
       handler(value) {

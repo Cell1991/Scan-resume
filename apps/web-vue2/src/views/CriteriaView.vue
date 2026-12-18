@@ -187,21 +187,23 @@
         </div>
 
         <div class="grid gap-4 md:grid-cols-2">
-          <!-- Hard skills -->
-          <div :class="[card, 'gap-3']">
+          <!-- Must-have / nice-to-have hard skills -->
+          <div v-for="group in hardGroups" :key="group.key" :class="[card, 'gap-3', group.key === 'must' ? 'border-accent/30' : '']">
             <div class="flex items-baseline justify-between gap-2">
-              <h3 class="text-[15px] font-bold">ทักษะเฉพาะทาง</h3>
+              <h3 class="text-[15px] font-bold" :class="group.key === 'must' ? 'text-accent' : 'text-ink'">
+                {{ group.title }}
+              </h3>
               <span class="rounded-full bg-page px-2.5 py-0.5 text-xs font-semibold text-ink-2 tabular-nums">
-                ทักษะหลัก {{ mustCount }} / {{ activeProfile.hardSkills.length }}
+                {{ group.skills.length }} รายการ
               </span>
             </div>
-            <p class="text-xs leading-relaxed text-muted">
-              คลิกป้ายทักษะเพื่อสลับ
-              <span class="font-semibold text-accent">ทักษะหลักที่ต้องมี</span>
-              กับ <span class="font-medium text-ink-2">ทักษะเสริม</span>
-            </p>
-            <form class="flex gap-2" @submit.prevent="submitSkill('hardSkills')">
-              <input v-model="hardInput" placeholder="พิมพ์เพิ่ม เช่น React, Docker, Figma" :class="[inputCls, 'min-w-0 flex-1']" />
+            <form class="flex gap-2" @submit.prevent="submitHard(group.key)">
+              <input
+                v-model="hardInputs[group.key]"
+                :placeholder="group.placeholder"
+                :aria-label="`เพิ่ม${group.title}`"
+                :class="[inputCls, 'min-w-0 flex-1']"
+              />
               <button
                 type="submit"
                 class="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white hover:bg-accent-dark"
@@ -210,44 +212,46 @@
               </button>
             </form>
             <div class="flex flex-wrap gap-2">
-              <span v-if="activeProfile.hardSkills.length === 0" class="text-xs text-muted">
-                ยังไม่มีทักษะเฉพาะทาง — พิมพ์เพิ่มหรือเลือกจากรายการแนะนำด้านล่าง
-              </span>
+              <span v-if="group.skills.length === 0" class="text-xs text-muted">{{ group.empty }}</span>
               <span
-                v-for="skill in activeProfile.hardSkills"
+                v-for="skill in group.skills"
                 :key="skill"
                 :class="[
-                  'inline-flex items-center gap-1 rounded-lg text-[13px] font-medium transition-colors',
-                  isMust(skill) ? 'bg-accent text-white' : 'border border-accent/25 bg-accent-soft text-accent',
+                  'inline-flex items-center rounded-lg text-[13px] font-medium',
+                  group.key === 'must' ? 'bg-accent text-white' : 'border border-accent/25 bg-accent-soft text-accent',
                 ]"
               >
+                <span class="py-1.5 pl-2.5 pr-1">{{ skill }}</span>
                 <button
                   type="button"
-                  :title="isMust(skill) ? 'คลิกเพื่อเปลี่ยนเป็นทักษะเสริม' : 'คลิกเพื่อตั้งเป็นทักษะหลักที่ต้องมี'"
-                  class="inline-flex cursor-pointer items-center gap-1.5 py-1.5 pl-2.5 pr-1 outline-none"
+                  :title="group.moveLabel"
+                  :aria-label="`${group.moveLabel}: ${skill}`"
+                  :class="['cursor-pointer rounded p-1', group.key === 'must' ? 'hover:bg-white/15' : 'hover:bg-accent/15']"
                   @click="toggleMustHave(skill)"
                 >
-                  {{ skill }}
+                  <ArrowLeftRight class="size-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   :aria-label="`ลบ ${skill}`"
-                  :class="['mr-1 cursor-pointer rounded p-1', isMust(skill) ? 'hover:bg-white/15' : 'hover:bg-accent/15']"
+                  :class="['mr-1 cursor-pointer rounded p-1', group.key === 'must' ? 'hover:bg-white/15' : 'hover:bg-accent/15']"
                   @click="removeSkill('hardSkills', skill)"
                 >
                   <X class="size-3.5" aria-hidden="true" />
                 </button>
               </span>
             </div>
-            <div v-if="filteredHard.length > 0" class="border-t border-line-soft pt-2.5">
-              <div class="mb-1.5 text-xs font-medium text-muted">{{ hardInput.trim() ? "คำที่ตรงกัน" : "แนะนำยอดนิยม" }}</div>
+            <div v-if="group.suggestions.length > 0" class="border-t border-line-soft pt-2.5">
+              <div class="mb-1.5 text-xs font-medium text-muted">
+                {{ hardInputs[group.key].trim() ? "คำที่ตรงกัน" : "แนะนำยอดนิยม" }}
+              </div>
               <div class="flex flex-wrap gap-1.5">
                 <button
-                  v-for="skill in filteredHard.slice(0, 8)"
+                  v-for="skill in group.suggestions"
                   :key="skill"
                   type="button"
                   class="cursor-pointer rounded-md border border-line bg-page/60 px-2.5 py-1 text-xs text-ink-2 hover:border-accent hover:text-accent"
-                  @click="pickSuggestion('hardSkills', skill)"
+                  @click="addHard(group.key, skill)"
                 >
                   + {{ skill }}
                 </button>
@@ -256,14 +260,13 @@
           </div>
 
           <!-- Soft skills -->
-          <div :class="[card, 'gap-3']">
+          <div :class="[card, 'gap-3 md:col-span-2']">
             <div class="flex items-baseline justify-between">
               <h3 class="text-[15px] font-bold">ทักษะการทำงาน</h3>
               <span class="rounded-full bg-page px-2.5 py-0.5 text-xs font-semibold text-ink-2 tabular-nums">
                 {{ activeProfile.softSkills.length }} รายการ
               </span>
             </div>
-            <p class="text-xs leading-relaxed text-muted">ตรวจจับทั้งคำสำคัญโดยตรงและบริบทการทำงานจริงในผลงานและโปรเจกต์</p>
             <form class="flex gap-2" @submit.prevent="submitSkill('softSkills')">
               <input
                 v-model="softInput"
@@ -320,7 +323,18 @@
 </template>
 
 <script>
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, Search, Trash2, X } from "lucide-vue";
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-vue";
 import {
   createCompanyCriteria,
   deleteCompanyCriteria,
@@ -345,7 +359,7 @@ const lower = (s) => (s || "").toLowerCase();
 
 export default {
   name: "CriteriaView",
-  components: { ArrowLeft, Check, ChevronDown, ChevronRight, Plus, Search, Trash2, X },
+  components: { ArrowLeft, ArrowLeftRight, Check, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2, X },
   data() {
     return {
       card: CARD,
@@ -356,7 +370,7 @@ export default {
       newRoleName: "",
       catalogHard: [],
       catalogSoft: [],
-      hardInput: "",
+      hardInputs: { must: "", nice: "" },
       softInput: "",
       savedNotice: "",
       loadingCatalog: this.$store.state.profiles.length === 0,
@@ -375,8 +389,34 @@ export default {
     mustSet() {
       return new Set((this.activeProfile?.mustHaveSkills || []).map(lower));
     },
-    mustCount() {
-      return (this.activeProfile?.hardSkills || []).filter((s) => this.mustSet.has(lower(s))).length;
+    hardGroups() {
+      const hard = this.activeProfile?.hardSkills || [];
+      const have = new Set(hard.map(lower));
+      const unused = this.catalogHard.filter((s) => !have.has(lower(s)));
+      const suggest = (key) => {
+        const q = this.hardInputs[key].trim().toLowerCase();
+        return (q ? unused.filter((s) => lower(s).includes(q)) : unused).slice(0, 8);
+      };
+      return [
+        {
+          key: "must",
+          title: "ทักษะหลักที่ต้องมี",
+          skills: hard.filter((s) => this.isMust(s)),
+          placeholder: "พิมพ์ทักษะที่ขาดไม่ได้ เช่น React, SQL",
+          empty: "ยังไม่มีทักษะหลัก ระบบจะตัดสินจากคะแนนรวมอย่างเดียว",
+          moveLabel: "ย้ายไปทักษะเสริม",
+          suggestions: suggest("must"),
+        },
+        {
+          key: "nice",
+          title: "ทักษะเสริม",
+          skills: hard.filter((s) => !this.isMust(s)),
+          placeholder: "พิมพ์ทักษะที่มีแล้วดี เช่น Docker, Figma",
+          empty: "ยังไม่มีทักษะเสริม",
+          moveLabel: "ย้ายไปทักษะหลักที่ต้องมี",
+          suggestions: suggest("nice"),
+        },
+      ];
     },
     groupedRoles() {
       const q = this.roleSearch.trim().toLowerCase();
@@ -407,12 +447,6 @@ export default {
     },
     isFilteredView() {
       return Boolean(this.roleSearch.trim());
-    },
-    filteredHard() {
-      const have = new Set((this.activeProfile?.hardSkills || []).map(lower));
-      const unused = this.catalogHard.filter((s) => !have.has(lower(s)));
-      const q = this.hardInput.trim().toLowerCase();
-      return q ? unused.filter((s) => lower(s).includes(q)) : unused;
     },
     filteredSoft() {
       const have = new Set((this.activeProfile?.softSkills || []).map(lower));
@@ -554,32 +588,38 @@ export default {
         // Already gone on the server
       }
     },
+    /** Add a hard skill straight into the must-have or nice-to-have group. */
+    addHard(kind, value) {
+      const active = this.activeProfile;
+      const cleaned = (value || "").trim();
+      this.hardInputs = { ...this.hardInputs, [kind]: "" };
+      if (!active || !cleaned) return;
+      const existing = active.hardSkills.find((s) => lower(s) === lower(cleaned));
+      if (existing) {
+        // Already listed in the other group: move it here
+        if ((kind === "must") !== this.isMust(existing)) this.toggleMustHave(existing);
+        return;
+      }
+      const mustHaveSkills = kind === "must" ? [...active.mustHaveSkills, cleaned] : active.mustHaveSkills;
+      this.updateActive({ hardSkills: [...active.hardSkills, cleaned], mustHaveSkills });
+    },
+    submitHard(kind) {
+      this.addHard(kind, this.hardInputs[kind]);
+    },
     addSkill(group, value) {
       const active = this.activeProfile;
       const cleaned = (value || "").trim();
       if (!active || !cleaned) return;
       if (active[group].some((s) => lower(s) === lower(cleaned))) return;
-      if (group === "hardSkills") {
-        const mustHaveSkills =
-          active.mustHaveSkills.length < 4 ? [...active.mustHaveSkills, cleaned] : active.mustHaveSkills;
-        this.updateActive({ hardSkills: [...active.hardSkills, cleaned], mustHaveSkills });
-      } else {
-        this.updateActive({ softSkills: [...active.softSkills, cleaned] });
-      }
+      this.updateActive({ [group]: [...active[group], cleaned] });
     },
     submitSkill(group) {
-      if (group === "hardSkills") {
-        this.addSkill(group, this.hardInput);
-        this.hardInput = "";
-      } else {
-        this.addSkill(group, this.softInput);
-        this.softInput = "";
-      }
+      this.addSkill(group, this.softInput);
+      this.softInput = "";
     },
     pickSuggestion(group, skill) {
       this.addSkill(group, skill);
-      if (group === "hardSkills") this.hardInput = "";
-      else this.softInput = "";
+      this.softInput = "";
     },
     removeSkill(group, skill) {
       const active = this.activeProfile;
