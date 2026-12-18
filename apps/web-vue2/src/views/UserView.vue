@@ -122,6 +122,44 @@ import { ACCEPTED_EXTENSIONS, ACCEPTED_FILE_ATTR, profileOptions } from "@/utils
 // Report labels that the page shows under a friendlier name (same map as normalizeInfoRows)
 const SHOWN_AS = { ชื่อผู้สมัคร: "ชื่อ-นามสกุล", เบอร์โทร: "เบอร์โทรศัพท์", ภาษาเอกสาร: "ภาษาที่ใช้" };
 
+// The draft survives a page reload but not closing the tab (sessionStorage), since it holds personal data.
+const DRAFT_KEY = "user-scan-draft";
+const FILE_KEY = "user-scan-file";
+
+function readDraft() {
+  try {
+    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(key, value) {
+  try {
+    if (value == null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    // Quota exceeded (large report or file): keep going without the saved copy
+    sessionStorage.removeItem(key);
+    return false;
+  }
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function dataUrlToFile(dataUrl, name) {
+  const blob = await (await fetch(dataUrl)).blob();
+  return new File([blob], name, { type: blob.type });
+}
+
 /** Report to save: the candidate's corrections attached, and name/email/phone updated for HR history. */
 function withCandidateEdits(report, candidate) {
   const edits = JSON.parse(JSON.stringify(candidate));
@@ -166,8 +204,30 @@ export default {
     selectedProfile() {
       return this.profiles.find((p) => p.id === this.selectedId) || null;
     },
+    /** What is kept across a reload. */
+    draft() {
+      return {
+        selectedId: this.selectedId,
+        fileName: this.report ? this.fileName : "",
+        report: this.report,
+        candidate: this.candidate,
+        scannedProfileId: this.scannedProfileId,
+        saveState: this.saveState === "saved" ? "saved" : "idle",
+        savedJobTitle: this.savedJobTitle,
+        fileWarning: this.fileWarning,
+      };
+    },
+  },
+  created() {
+    this.restoreDraft();
   },
   watch: {
+    draft: {
+      deep: true,
+      handler(value) {
+        writeSession(DRAFT_KEY, JSON.stringify(value));
+      },
+    },
     profiles: {
       immediate: true,
       handler(list) {
@@ -176,6 +236,26 @@ export default {
     },
   },
   methods: {
+    async restoreDraft() {
+      const draft = readDraft();
+      if (!draft) return;
+      Object.assign(this, draft);
+      const dataUrl = sessionStorage.getItem(FILE_KEY);
+      if (draft.report && dataUrl) {
+        try {
+          this.file = await dataUrlToFile(dataUrl, draft.fileName || "resume");
+        } catch {
+          this.file = null;
+        }
+      }
+    },
+    async rememberFile(file) {
+      try {
+        writeSession(FILE_KEY, await fileToDataUrl(file));
+      } catch {
+        writeSession(FILE_KEY, null);
+      }
+    },
     pickFile() {
       if (!this.scanning) this.$refs.fileInput.click();
     },
@@ -210,6 +290,7 @@ export default {
         });
         this.report = report;
         this.file = file;
+        this.rememberFile(file);
         this.scannedProfileId = this.selectedProfile.id;
         this.saveState = "idle";
         this.saveError = "";
@@ -267,6 +348,7 @@ export default {
       this.saveError = "";
       this.fileName = "";
       this.error = "";
+      writeSession(FILE_KEY, null);
     },
   },
 };
