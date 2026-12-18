@@ -137,7 +137,14 @@
           </h2>
         </div>
         <div v-if="!loading && items.length > 0" class="d-flex align-center justify-space-between" style="gap: 12px">
-          <span style="font-size: 13px; color: #5d6270">ผู้สมัคร {{ items.length }} คน · เรียงจากคะแนนสูงสุด</span>
+          <div class="d-flex flex-wrap align-center" style="gap: 6px 14px; min-width: 0">
+            <span style="font-size: 13px; color: #5d6270">ผู้สมัคร {{ items.length }} คน · เรียงจากคะแนนสูงสุด</span>
+            <span class="status-legend" aria-label="สีของการ์ดบอกสถานะ">
+              <span v-for="(meta, key) in STATUS_META" :key="key" class="status-legend-item">
+                <span class="status-dot" :class="`status-dot--${key}`" />{{ meta.label }}
+              </span>
+            </span>
+          </div>
           <div class="view-toggle" role="group" aria-label="รูปแบบการแสดงรายชื่อ">
             <button
               type="button"
@@ -194,8 +201,8 @@
           <div class="hist-line hist-line--head" aria-hidden="true">
             <span />
             <span>ผู้สมัคร</span>
-            <span class="hist-line-job">{{ jobFilter ? "ทักษะที่ตรง" : "ตำแหน่ง" }}</span>
-            <span class="hist-line-status">สถานะ</span>
+            <span class="hist-line-job">{{ jobFilter ? "ทักษะหลักที่ตรง" : "ตำแหน่ง" }}</span>
+            <span class="hist-line-status">{{ jobFilter ? "ทักษะเสริมที่ตรง" : "ทักษะหลักที่ตรง" }}</span>
             <span class="hist-line-score">คะแนน</span>
             <span />
           </div>
@@ -205,7 +212,8 @@
             role="listitem"
             tabindex="0"
             class="hist-line"
-            :class="{ 'hist-row--active': isHighlighted(item.id) }"
+            :class="[`status-${statusKey(item)}`, { 'hist-row--active': isHighlighted(item.id) }]"
+            :title="`สถานะ: ${statusMeta(item.status).label}`"
             @click="handleCardClick($event, item.id)"
             @keydown.enter.prevent="selectSingle(item.id)"
           >
@@ -233,23 +241,37 @@
               >
                 {{ item.candidate_name }}
               </span>
-              <span v-if="item.created_at" class="hist-line-date text-truncate">{{ formatDate(item.created_at) }}</span>
+              <span class="d-flex align-center" style="gap: 6px; min-width: 0">
+                <span v-if="item.created_at" class="hist-line-date text-truncate">{{ formatDate(item.created_at) }}</span>
+                <span v-if="!item.reviewed" class="unreviewed-dot flex-shrink-0">ยังไม่ตรวจ</span>
+              </span>
             </span>
-            <span v-if="jobFilter" class="hist-line-job hist-skills" :title="highlightTitle(item)">
-              <template v-if="item.highlights && item.highlights.length">
-                <span v-for="skill in item.highlights.slice(0, 2)" :key="skill" class="skill-chip">{{ skill }}</span>
-                <span v-if="item.highlights.length > 2" class="skill-more">+{{ item.highlights.length - 2 }}</span>
+            <span v-if="jobFilter" class="hist-line-job hist-skills" :title="skillTitle('ทักษะหลัก', mustSkills(item))">
+              <template v-if="mustSkills(item).length">
+                <span v-for="skill in mustSkills(item).slice(0, 3)" :key="skill" class="skill-chip">{{ skill }}</span>
+                <span v-if="mustSkills(item).length > 3" class="skill-more">+{{ mustSkills(item).length - 3 }}</span>
               </template>
-              <span v-else class="skill-none">ไม่พบทักษะที่ตรง</span>
+              <span v-else class="skill-none">ไม่มีที่ตรง</span>
             </span>
             <span v-else class="hist-line-job text-truncate" :title="item.job_title || item.filename">
               {{ item.job_title || item.filename }}
             </span>
-            <span class="hist-line-status d-flex align-center" style="gap: 6px">
-              <span :style="{ fontWeight: 500, color: statusMeta(item.status).color }">
-                {{ statusMeta(item.status).label }}
-              </span>
-              <span v-if="!item.reviewed" class="unreviewed-dot">ยังไม่ตรวจ</span>
+            <span
+              class="hist-line-status hist-skills"
+              :title="jobFilter ? skillTitle('ทักษะเสริม', niceSkills(item)) : skillTitle('ทักษะหลัก', mustSkills(item))"
+            >
+              <template v-if="(jobFilter ? niceSkills(item) : mustSkills(item)).length">
+                <span
+                  v-for="skill in (jobFilter ? niceSkills(item) : mustSkills(item)).slice(0, 2)"
+                  :key="skill"
+                  class="skill-chip"
+                  :class="{ 'skill-chip--nice': jobFilter }"
+                >{{ skill }}</span>
+                <span v-if="(jobFilter ? niceSkills(item) : mustSkills(item)).length > 2" class="skill-more">
+                  +{{ (jobFilter ? niceSkills(item) : mustSkills(item)).length - 2 }}
+                </span>
+              </template>
+              <span v-else class="skill-none">ไม่มีที่ตรง</span>
             </span>
             <span class="hist-score tabular-nums" :style="scorePillStyle(item.score, isHighlighted(item.id))">
               {{ item.score }}
@@ -279,7 +301,8 @@
             role="button"
             tabindex="0"
             class="hist-row"
-            :class="{ 'hist-row--active': isHighlighted(item.id) }"
+            :class="[`status-${statusKey(item)}`, { 'hist-row--active': isHighlighted(item.id) }]"
+            :title="`สถานะ: ${statusMeta(item.status).label}`"
             @click="handleCardClick($event, item.id)"
             @keydown.enter.prevent="selectSingle(item.id)"
           >
@@ -309,6 +332,7 @@
               </div>
               <div class="d-flex align-center flex-shrink-0" style="gap: 6px">
                 <span
+                  v-if="!showSkillStats(item)"
                   class="hist-score tabular-nums"
                   :style="scorePillStyle(item.score, isHighlighted(item.id))"
                 >
@@ -331,7 +355,26 @@
                 </button>
               </div>
             </div>
-            <div v-if="jobFilter" class="hist-skills mb-1" :title="highlightTitle(item)">
+            <div v-if="showSkillStats(item)" class="score-row mb-1">
+              <div class="total-score">
+                <span class="total-score-value tabular-nums">{{ item.score }}</span>
+                <span class="total-score-label">คะแนน</span>
+              </div>
+            <div
+              class="mini-stats"
+              :style="{ gridTemplateColumns: `repeat(${item.skill_breakdown.length}, minmax(0, 1fr))` }"
+            >
+              <div v-for="g in item.skill_breakdown" :key="g.key" class="mini-stat" :title="highlightTitle(item)">
+                <span class="mini-stat-head">
+                  <span class="mini-stat-value tabular-nums">{{ g.score }}</span>
+                  <span class="mini-stat-label">{{ g.label }}</span>
+                </span>
+                <span class="mini-stat-count">ตรง {{ g.matched }}/{{ g.total }}</span>
+                <span class="mini-stat-track"><span class="mini-stat-fill" :style="{ width: `${g.score}%` }" /></span>
+              </div>
+            </div>
+            </div>
+            <div v-else-if="jobFilter" class="hist-skills mb-1" :title="highlightTitle(item)">
               <template v-if="item.highlights && item.highlights.length">
                 <span v-for="skill in item.highlights.slice(0, 4)" :key="skill" class="skill-chip">{{ skill }}</span>
                 <span v-if="item.highlights.length > 4" class="skill-more">+{{ item.highlights.length - 4 }}</span>
@@ -343,12 +386,15 @@
                 <span class="text-truncate" style="font-weight: 500; color: #2347c8">
                   {{ item.job_title || item.filename }}
                 </span>
-                <span style="color: #5d6270" aria-hidden="true">·</span>
               </template>
-              <span class="flex-shrink-0" :style="{ fontWeight: 500, color: statusMeta(item.status).color }">
-                {{ statusMeta(item.status).label }}
-              </span>
               <span v-if="!item.reviewed" class="unreviewed-dot flex-shrink-0">ยังไม่ตรวจ</span>
+            </div>
+            <div class="hist-skills mt-1" :title="skillTitle('ทักษะหลัก', mustSkills(item))">
+              <template v-if="mustSkills(item).length">
+                <span v-for="skill in mustSkills(item).slice(0, 4)" :key="skill" class="skill-chip">{{ skill }}</span>
+                <span v-if="mustSkills(item).length > 4" class="skill-more">+{{ mustSkills(item).length - 4 }}</span>
+              </template>
+              <span v-else class="skill-none">ไม่มีทักษะหลักที่ตรง</span>
             </div>
             <div v-if="item.created_at" class="text-truncate mt-1" style="font-size: 11px; color: #5d6270">
               {{ formatDate(item.created_at) }}
@@ -531,6 +577,7 @@ export default {
   components: { ScanResults, ConfirmDialog, CustomSelect, RoleCompareDrawer, RolePicker },
   data() {
     return {
+      STATUS_META,
       query: "",
       jobFilter: "",
       viewMode: localStorage.getItem(VIEW_KEY) === "list" ? "list" : "card",
@@ -637,6 +684,21 @@ export default {
     debouncedLoad() {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.loadList(), 250);
+    },
+    statusKey(item) {
+      return STATUS_META[item.status] ? item.status : "new";
+    },
+    mustSkills(item) {
+      return item.must_matched || [];
+    },
+    niceSkills(item) {
+      return item.nice_matched || [];
+    },
+    skillTitle(group, skills) {
+      return skills.length ? `${group}ที่ตรง: ${skills.join(", ")}` : `ไม่มี${group}ที่ตรง`;
+    },
+    showSkillStats(item) {
+      return Boolean(this.jobFilter && item.skill_breakdown && item.skill_breakdown.length);
     },
     highlightTitle(item) {
       const skills = item.highlights || [];
@@ -1095,6 +1157,99 @@ export default {
   letter-spacing: -0.01em;
   color: #14161c;
 }
+.score-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.total-score {
+  display: flex;
+  background: #eef1fb;
+  color: #2347c8;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 54px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+.total-score-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+.total-score-label {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.mini-stats {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.mini-stat {
+  display: flex;
+  container-type: inline-size;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 6px 6px 7px;
+  border-radius: 9px;
+  background: #f6f7fa;
+}
+.mini-stat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+}
+.mini-stat-value {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #14161c;
+}
+.mini-stat-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #3a3f4b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-stat-count {
+  font-size: 10.5px;
+  color: #5d6270;
+}
+.mini-stat-track {
+  display: block;
+  height: 4px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: #e3e6ee;
+}
+.mini-stat-fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: rgba(20, 22, 28, 0.85);
+}
+/* Narrow tiles (phones): the name goes under the number instead of being cut */
+@container (max-width: 80px) {
+  .mini-stat-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .mini-stat-label {
+    white-space: normal;
+    line-height: 1.25;
+  }
+}
 .hist-skills {
   display: flex;
   align-items: center;
@@ -1360,6 +1515,64 @@ export default {
 }
 .hist-row:hover {
   background: #f1f3f7;
+}
+/* Status shown as the card / row colour (legend above the list) */
+.hist-row,
+.hist-line:not(.hist-line--head) {
+  border-left: 4px solid #c9cdd6;
+}
+.status-shortlisted {
+  background: #f1f4fe;
+  border-left-color: #2347c8;
+}
+.status-interview {
+  background: #eef8f1;
+  border-left-color: #1e8a3e;
+}
+.status-rejected {
+  background: #fdf1f0;
+  border-left-color: #c0392b;
+}
+.status-shortlisted:hover {
+  background: #e7ecfc;
+}
+.status-interview:hover {
+  background: #e3f3e8;
+}
+.status-rejected:hover {
+  background: #fae6e4;
+}
+.status-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: #5d6270;
+}
+.status-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #c9cdd6;
+}
+.status-dot--shortlisted {
+  background: #2347c8;
+}
+.status-dot--interview {
+  background: #1e8a3e;
+}
+.status-dot--rejected {
+  background: #c0392b;
+}
+.skill-chip--nice {
+  background: #eef1fb;
+  color: #2347c8;
 }
 .hist-row--active {
   background: #eef2ff !important;

@@ -52,6 +52,29 @@ function scoreHighlights(report) {
   return [...new Set(picked)].slice(0, MAX_HIGHLIGHTS);
 }
 
+/** Skills of one criteria group the candidate has, for the history cards. */
+function matchedSkills(report, field) {
+  const list = report?.hrDecision?.[field];
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((x) => String(x || "").trim()).filter(Boolean))].slice(0, MAX_HIGHLIGHTS);
+}
+
+/** Matched / total skills per criteria group, for the history cards. */
+function skillBreakdown(report) {
+  const decision = report?.hrDecision || {};
+  const soft = report?.softSkills || {};
+  const count = (v) => (Array.isArray(v) ? v.length : 0);
+  const groups = [
+    { key: "must", label: "ทักษะหลัก", matched: count(decision.must_have_matched), missing: count(decision.must_have_missing) },
+    { key: "nice", label: "ทักษะเสริม", matched: count(decision.nice_to_have_matched), missing: count(decision.nice_to_have_missing) },
+    { key: "soft", label: "ทักษะสังคม", matched: count(soft.matched), missing: count(soft.missing) },
+  ];
+  return groups
+    .map(({ missing, ...g }) => ({ ...g, total: g.matched + missing }))
+    .filter((g) => g.total > 0)
+    .map((g) => ({ ...g, score: Math.round((100 * g.matched) / g.total) }));
+}
+
 scanHistorySchema.methods.toSummary = function toSummary() {
   return {
     id: String(this._id),
@@ -73,6 +96,9 @@ scanHistorySchema.methods.toSummary = function toSummary() {
     reviewed: Boolean(this.reviewed),
     has_file: Boolean(this.has_file),
     highlights: scoreHighlights(this.report),
+    skill_breakdown: skillBreakdown(this.report),
+    must_matched: matchedSkills(this.report, "must_have_matched"),
+    nice_matched: matchedSkills(this.report, "nice_to_have_matched"),
     created_at: this.created_at ? this.created_at.toISOString() : new Date().toISOString(),
   };
 };

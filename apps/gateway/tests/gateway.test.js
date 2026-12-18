@@ -239,6 +239,38 @@ test("history list sorts by score when asked, newest first by default", async ()
   await ScanHistory.deleteMany({});
 });
 
+test("history summary counts matched skills per criteria group", async () => {
+  await ScanHistory.deleteMany({});
+  const res = await fetch(`${baseUrl}/api/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: "dev.pdf",
+      job_title: "Developer",
+      status: "new",
+      report: {
+        score: 70,
+        info: [{ label: "ชื่อผู้สมัคร", value: "ทักษะ ทดสอบ" }],
+        hrDecision: {
+          must_have_matched: ["SQL", "Git"],
+          must_have_missing: ["Docker"],
+          nice_to_have_matched: [],
+          nice_to_have_missing: ["AWS", "Go"],
+        },
+        softSkills: { matched: [], missing: [] },
+      },
+    }),
+  });
+  const saved = await res.json();
+  assert.deepEqual(saved.skill_breakdown, [
+    { key: "must", label: "ทักษะหลัก", matched: 2, total: 3, score: 67 },
+    { key: "nice", label: "ทักษะเสริม", matched: 0, total: 2, score: 0 },
+  ]);
+  assert.deepEqual(saved.must_matched, ["SQL", "Git"]);
+  assert.deepEqual(saved.nice_matched, []);
+  await ScanHistory.deleteMany({});
+});
+
 async function uploadFile(id, name, bytes) {
   const form = new FormData();
   form.append("file", new Blob([bytes]), name);
