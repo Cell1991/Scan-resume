@@ -301,7 +301,7 @@ export default {
         top: `${this.coords.top}px`,
         left: `${this.coords.left}px`,
         width: `${this.coords.width}px`,
-        zIndex: 1000,
+        zIndex: 1501, // above the side drawers (up to 1400)
         transformOrigin: "top left",
       };
     },
@@ -541,7 +541,7 @@ export default {
 .rp-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 999;
+  z-index: 1500;
   background: transparent;
 }
 

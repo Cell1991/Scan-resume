@@ -66,10 +66,14 @@
             </table>
 
             <div class="d-flex flex-wrap align-center justify-space-between" style="gap: 10px">
-              <span style="font-size: 12.5px; color: #5d6270">
+              <span v-if="allowApply" style="font-size: 12.5px; color: #5d6270">
                 เป็นการเทียบดูเท่านั้น ตำแหน่งของผู้สมัครยังเป็น {{ currentTitle }} จนกว่าจะกดใช้ตำแหน่งนี้
               </span>
+              <span v-else style="font-size: 12.5px; color: #5d6270">
+                เป็นการเทียบดูเท่านั้น ใบสมัครยังอยู่ในตำแหน่ง {{ currentTitle }} เหมือนเดิม
+              </span>
               <button
+                v-if="allowApply"
                 type="button"
                 class="nx-btn nx-btn-primary"
                 style="height: 38px; font-size: 13.5px"
@@ -121,6 +125,8 @@ export default {
     profile: { type: Object, default: null },
     filename: { type: String, default: "" },
     fileUrl: { type: String, default: null },
+    // Scan page: offer "ใช้ตำแหน่งนี้แทน". History page: view only.
+    allowApply: { type: Boolean, default: true },
   },
   data() {
     return { altReport: null, loading: false, error: "", requestId: 0 };
@@ -200,10 +206,11 @@ export default {
 </script>
 
 <style scoped>
+/* Above the history page's detail drawer (1200/1300) so it can open on top of it */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 1350;
   background: rgba(20, 22, 28, 0.35);
 }
 .compare-drawer {
@@ -211,7 +218,7 @@ export default {
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 1300;
+  z-index: 1400;
   width: min(1240px, 96vw);
   overflow-y: auto;
   padding: 16px 20px 28px;

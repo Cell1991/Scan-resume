@@ -191,6 +191,14 @@
         </div>
 
         <div v-else-if="viewMode === 'list'" class="hist-list" role="list">
+          <div class="hist-line hist-line--head" aria-hidden="true">
+            <span />
+            <span>ผู้สมัคร</span>
+            <span class="hist-line-job">{{ jobFilter ? "ทักษะที่ตรง" : "ตำแหน่ง" }}</span>
+            <span class="hist-line-status">สถานะ</span>
+            <span class="hist-line-score">คะแนน</span>
+            <span />
+          </div>
           <div
             v-for="(item, idx) in items"
             :key="item.id"
@@ -424,6 +432,21 @@
                 ลบรายการนี้
               </button>
             </div>
+            <div class="d-flex flex-wrap align-center" style="gap: 10px">
+              <span style="font-size: 12.5px; font-weight: 600; color: #3a3f4b">เทียบกับตำแหน่งอื่น</span>
+              <RolePicker
+                :key="`compare-${detail.id}`"
+                value=""
+                :options="positionOptions"
+                hide-all-category
+                no-fallback
+                placeholder="เลือกตำแหน่งที่จะเทียบ…"
+                aria-label="เลือกตำแหน่งที่จะเทียบกับผู้สมัคร"
+                style="flex: 1 1 260px; max-width: 420px"
+                @change="openRoleCompareById"
+              />
+              <span style="font-size: 12px; color: #5d6270">เทียบดูอย่างเดียว ข้อมูลที่บันทึกไว้ไม่เปลี่ยน</span>
+            </div>
           </div>
 
           <!-- Same evaluation view as the scan page, read-only -->
@@ -434,10 +457,21 @@
             :job-title="detail.job_title"
             :file-url="fileUrl"
             read-only
+            @select-recommended-job="openRoleCompare"
           />
         </div>
       </aside>
     </transition>
+
+    <RoleCompareDrawer
+      :open="roleCompare.open && !!detail"
+      :report="detail && detail.report"
+      :current-title="detail ? detail.job_title : ''"
+      :profile="roleCompare.profile"
+      :filename="detail ? detail.filename : ''"
+      :allow-apply="false"
+      @close="roleCompare.open = false"
+    />
 
     <ConfirmDialog
       :open="confirmState.open"
@@ -452,7 +486,9 @@
 </template>
 
 <script>
+import RoleCompareDrawer from "@/components/scanner/RoleCompareDrawer.vue";
 import ScanResults from "@/components/scanner/ScanResults.vue";
+import RolePicker from "@/components/ui/RolePicker.vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import CustomSelect from "@/components/ui/CustomSelect.vue";
 import { mapState } from "vuex";
@@ -492,13 +528,14 @@ const PIPELINE_OPTIONS = [
 
 export default {
   name: "HistoryView",
-  components: { ScanResults, ConfirmDialog, CustomSelect },
+  components: { ScanResults, ConfirmDialog, CustomSelect, RoleCompareDrawer, RolePicker },
   data() {
     return {
       query: "",
       jobFilter: "",
       viewMode: localStorage.getItem(VIEW_KEY) === "list" ? "list" : "card",
       reviewSaving: false,
+      roleCompare: { open: false, profile: null },
       fileUrl: null,
       fileLoading: false,
       jobTitles: [],
@@ -525,6 +562,9 @@ export default {
   },
   computed: {
     ...mapState(["profiles"]),
+    positionOptions() {
+      return profileOptions(this.profiles);
+    },
     /** Same positions as the scan and criteria pages, plus titles only found in history. */
     jobFilters() {
       const seen = new Set();
@@ -684,6 +724,8 @@ export default {
       this.selectSingle(id);
     },
     onGlobalKeyDown(e) {
+      // Esc with the compare panel open closes only that panel (it listens for Esc itself)
+      if (e.key === "Escape" && this.roleCompare.open) return;
       if (e.key === "Escape" && this.detail && !this.confirmState.open) {
         this.closeDetail();
         return;
@@ -701,7 +743,20 @@ export default {
           this.activeMultiIds.length === this.items.length ? [] : this.items.map((it) => it.id);
       }
     },
+    /** Recommended-job card in the detail panel: compare against that position (view only). */
+    openRoleCompare(job) {
+      const title = (job?.position || "").trim().toLowerCase();
+      const prof =
+        this.profiles.find((p) => p.id === job?.job_id) ||
+        this.profiles.find((p) => (p.jobTitle || "").trim().toLowerCase() === title);
+      if (prof) this.roleCompare = { open: true, profile: prof };
+    },
+    openRoleCompareById(id) {
+      const prof = this.profiles.find((p) => p.id === id);
+      if (prof) this.roleCompare = { open: true, profile: prof };
+    },
     closeDetail() {
+      this.roleCompare = { open: false, profile: null };
       this.detail = null;
       this.selectedId = null;
       this.releaseFile();
@@ -712,6 +767,7 @@ export default {
       this.fileLoading = false;
     },
     async openDetail(id) {
+      this.roleCompare = { open: false, profile: null };
       this.selectedId = id;
       this.releaseFile();
       const detail = await getScanHistoryDetail(id);
@@ -1110,7 +1166,8 @@ export default {
 .hist-line {
   display: grid;
   /* rank | name + date | skills or job | status | score | remove */
-  grid-template-columns: 20px minmax(150px, 1.3fr) minmax(0, 1.2fr) auto auto auto;
+  /* Fixed side columns so every row (and the header) lines up */
+  grid-template-columns: 20px minmax(150px, 1.3fr) minmax(0, 1.2fr) 168px 48px 28px;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
@@ -1145,6 +1202,28 @@ export default {
 }
 .hist-line-status {
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+.hist-line > .hist-score,
+.hist-line-score {
+  justify-self: center;
+  text-align: center;
+}
+.hist-line > .hist-score {
+  min-width: 36px;
+}
+.hist-line--head {
+  padding-top: 0;
+  padding-bottom: 2px;
+  background: transparent;
+  cursor: default;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #8a8f9c;
+}
+.hist-line--head:hover {
+  background: transparent;
 }
 .hist-line-date {
   color: #5d6270;
@@ -1158,7 +1237,7 @@ export default {
 /* Narrow list: drop status first, then skills/job, so the name always has room */
 @container (max-width: 620px) {
   .hist-line {
-    grid-template-columns: 20px minmax(120px, 1fr) minmax(0, 1fr) auto auto;
+    grid-template-columns: 20px minmax(120px, 1fr) minmax(0, 1fr) 48px 28px;
   }
   .hist-line-status {
     display: none !important;
@@ -1166,7 +1245,7 @@ export default {
 }
 @container (max-width: 420px) {
   .hist-line {
-    grid-template-columns: 20px minmax(0, 1fr) auto auto;
+    grid-template-columns: 20px minmax(0, 1fr) 48px 28px;
   }
   .hist-line-job {
     display: none !important;
