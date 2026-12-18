@@ -15,6 +15,16 @@
     <aside :class="[card, 'gap-3']">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-[15px] font-bold tabular-nums">ตำแหน่งงาน ({{ profiles.length }})</h2>
+        <button
+          type="button"
+          :disabled="syncing"
+          title="ดึงรายชื่อตำแหน่งงานล่าสุดจากระบบบริษัทแบบอ่านอย่างเดียว"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent-soft disabled:cursor-wait disabled:opacity-55"
+          @click="handleSync"
+        >
+          <RefreshCw :class="['size-3.5', syncing ? 'animate-spin' : '']" aria-hidden="true" />
+          {{ syncing ? "กำลังซิงก์…" : "ซิงก์ล่าสุด" }}
+        </button>
       </div>
 
       <div class="relative">
@@ -33,6 +43,8 @@
           <X class="size-3.5" aria-hidden="true" />
         </button>
       </div>
+
+      <p v-if="syncError" role="alert" class="text-xs text-bad">{{ syncError }}</p>
 
       <div v-if="loadingCatalog" class="flex flex-col gap-2 py-2">
         <div v-for="n in 3" :key="n" class="h-12 animate-pulse rounded-xl bg-page" />
@@ -339,6 +351,7 @@ import {
   createCompanyCriteria,
   deleteCompanyCriteria,
   getSkillsCatalog,
+  syncCompanyCriteria,
   updateCompanyCriteria,
 } from "@/services/api";
 import { JOB_CATEGORY_ORDER } from "@/utils/scanner";
@@ -373,6 +386,8 @@ export default {
       hardInputs: { must: "", nice: "" },
       softInput: "",
       savedNotice: "",
+      syncing: false,
+      syncError: "",
       loadingCatalog: this.$store.state.profiles.length === 0,
       saveTimer: null,
       flashTimer: null,
@@ -532,10 +547,27 @@ export default {
     updateActive(patch, debounce = false) {
       const active = this.activeProfile;
       if (!active) return;
-      const updated = { ...active, ...patch };
+      const updated = { ...active, ...patch, isCustom: true };
       this.setProfiles(this.profiles.map((p) => (p.id === active.id ? updated : p)));
       this.flashSaved();
       this.persist(updated, debounce);
+    },
+    async handleSync() {
+      this.syncing = true;
+      this.syncError = "";
+      try {
+        const res = await syncCompanyCriteria();
+        await this.$store.dispatch("loadProfiles", true);
+        if (!this.profiles.some((p) => p.id === this.$store.state.defaultProfileId) && this.profiles[0]) {
+          this.selectProfile(this.profiles[0].id);
+        }
+        const total = res?.total_catalog_jobs ?? res?.total ?? this.profiles.length;
+        this.flashSaved(`ซิงก์แล้ว ${total} ตำแหน่ง`);
+      } catch (err) {
+        this.syncError = err?.message || "ไม่สามารถซิงก์ตำแหน่งงานจากระบบบริษัทได้";
+      } finally {
+        this.syncing = false;
+      }
     },
     async addProfile() {
       const title = this.newRoleName.trim();
@@ -550,6 +582,8 @@ export default {
         softSkills: [],
         mustHaveSkills: [],
         minExperienceYears: 0,
+        source: "custom",
+        isCustom: true,
       };
       this.newRoleName = "";
       this.roleSearch = "";
