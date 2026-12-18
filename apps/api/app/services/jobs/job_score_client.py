@@ -237,3 +237,61 @@ async def fetch_all_uat_jobs_readonly() -> list[dict[str, Any]]:
             }
         )
     return cleaned
+
+
+def ocr_image_uat(
+    image_bytes: bytes,
+    filename: str = "page.png",
+    content_type: str = "image/png",
+    timeout_override: float | None = None,
+) -> str:
+    """Call UAT POST /api/v1/ocr synchronously with an image file and return extracted text.
+
+    Strictly enforces UAT-only host allowlist and never reads or logs secrets.
+    """
+    settings = get_settings()
+    if not settings.job_score_enabled:
+        raise JobScoreUpstreamError("UAT Job Scoring integration is disabled")
+    if not settings.job_score_api_key.strip():
+        raise JobScoreUpstreamError("UAT Job Scoring API key is not configured")
+    if not image_bytes:
+        raise JobScoreUpstreamError("OCR image payload is empty")
+
+    base_url = validate_uat_base_url(settings.job_score_base_url)
+    target_url = f"{base_url}/api/v1/ocr"
+    timeout = timeout_override or float(settings.job_score_timeout_seconds or 25.0)
+
+    headers = {
+        "apiKey": settings.job_score_api_key.strip(),
+    }
+
+    with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+        try:
+            resp = client.post(
+                target_url,
+                headers=headers,
+                files={"file": (filename, image_bytes, content_type)},
+            )
+        except httpx.TimeoutException as exc:
+            raise JobScoreUpstreamError("UAT OCR service timed out") from exc
+        except httpx.HTTPError as exc:
+            raise JobScoreUpstreamError("UAT OCR service connection failed") from exc
+
+    if resp.status_code in (401, 403):
+        raise JobScoreUpstreamError("UAT OCR authentication rejected")
+    if resp.status_code >= 400:
+        raise JobScoreUpstreamError(f"UAT OCR service returned status {resp.status_code}")
+
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise JobScoreUpstreamError("UAT OCR service returned invalid JSON") from exc
+
+    if not isinstance(data, dict) or not data.get("status"):
+        raise JobScoreUpstreamError("UAT OCR service reported unsuccessful status")
+
+    payload = data.get("data")
+    if not isinstance(payload, dict):
+        raise JobScoreUpstreamError("Malformed UAT OCR response data")
+
+    return str(payload.get("text") or "").strip()

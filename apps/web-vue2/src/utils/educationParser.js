@@ -116,7 +116,7 @@ export function educationRows(profile) {
         level: e.level || detectEduLevel(e.faculty) || "ไม่ระบุ",
         university: uni,
         faculty,
-        major,
+        major: e.major || major,
         gpax: e.gpax || "ไม่ระบุ",
       };
     });

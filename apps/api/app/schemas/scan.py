@@ -140,6 +140,7 @@ class EducationEntry(BaseModel):
     level: str | None = None
     university: str | None = None
     faculty: str | None = None
+    major: str | None = None
     period: str | None = None
     gpax: str | None = None
 

@@ -6,6 +6,7 @@ import morgan from "morgan";
 import multer from "multer";
 import { config } from "./config.js";
 import criteriaRouter from "./routes/criteria.js";
+import debugProxyRouter from "./routes/debugProxy.js";
 import historyRouter from "./routes/history.js";
 import workerProxyRouter from "./routes/workerProxy.js";
 
@@ -41,6 +42,7 @@ export function createApp() {
   app.use("/api", historyRouter);
   app.use("/api", criteriaRouter);
   app.use("/api", workerProxyRouter);
+  app.use("/api", debugProxyRouter);
 
   app.use((err, _req, res, _next) => {
     if (err instanceof multer.MulterError) {

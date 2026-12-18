@@ -318,6 +318,27 @@ _FACULTY_RE = re.compile(
     r"(?:faculty|school)\s+of\s+[A-Za-z&' ]+?(?=\s*(?:[,|·(]|$)|\s+(?:at|-|–)\s|\s+[A-Z][\w'.]*(?:\s+[A-Z][\w'.]*)*\s+(?:University|Institute))",
     re.IGNORECASE,
 )
+_MAJOR_EXTRACT_RE = re.compile(
+    r"(?:สาขาวิชา|สาขา|วิชาเอก|major\s+in)\s*[:\-–—]?\s*"
+    r"([A-Za-z\u0e00-\u0e7f][A-Za-z0-9\u0e00-\u0e7f\s&/'.+\-]{1,70}?)"
+    r"(?=\s*(?:[,|·()\[\]]|\s+(?:มหาวิทยาลัย|สถาบันเทคโนโลยี|สถาบันบัณฑิต|University|Institute|GPAX?|เกรด)|$))",
+    re.IGNORECASE,
+)
+
+
+def _extract_major(text: str) -> str | None:
+    """Extract major/branch name (e.g. 'สาขาวิชา Computer Engineering' -> 'Computer Engineering')."""
+    if not text:
+        return None
+    cleaned = _YEAR_TOKEN_RE.sub(" ", _GPAX_RE.sub(" ", text))
+    for raw_line in cleaned.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        m = _MAJOR_EXTRACT_RE.search(line)
+        if m:
+            val = m.group(1).strip(" .:-–—,")
+            if len(val) >= 2:
+                return val[:80]
+    return None
 _EDU_FRAGMENT_SPLIT_RE = re.compile(r"\s*[|·•●,;()\[\]]\s*|\s+[-–—]\s+")
 _YEAR_TOKEN_RE = re.compile(r"(?<!\d)(?:19|20|25)\d{2}(?!\d)")
 
@@ -525,9 +546,10 @@ def _extract_education_entries(
         uni, fac = _extract_university_and_faculty(raw_text, sections)
         _, gpax = _extract_education_summary(raw_text, sections)
         lvl = detect_education_level(fac or raw_text)
+        maj = _extract_major(edu_text)
         if not (lvl or uni or fac):
             return [], lvl
-        return [EducationEntry(level=lvl, university=uni, faculty=fac, gpax=gpax)], lvl
+        return [EducationEntry(level=lvl, university=uni, faculty=fac, major=maj, gpax=gpax)], lvl
 
     normalized = re.sub(r"[ \t]*\r?\n[ \t]*(?=(?:University|Institute)\b)", " ", edu_text)
     normalized = re.sub(r"\b(University|Institute)\s+of[ \t]*\r?\n[ \t]*", r"\1 of ", normalized)
@@ -566,6 +588,7 @@ def _extract_education_entries(
         chunk = "\n".join(grp)
         lvl = detect_education_level(chunk)
         uni, fac = _extract_university_and_faculty(chunk, {"education": chunk})
+        maj = _extract_major(chunk)
         gpax_m = _GPAX_RE.search(chunk)
         gpax = gpax_m.group(1) if gpax_m else None
         per_m = _EDU_PERIOD_RE.search(chunk)
@@ -577,6 +600,7 @@ def _extract_education_entries(
                 level=lvl,
                 university=uni,
                 faculty=fac,
+                major=maj,
                 period=period,
                 gpax=gpax,
             )
